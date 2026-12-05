@@ -9,26 +9,31 @@ update this file in the same commit as the manifest, and state no number here th
 - Model: `Qwen/Qwen3-4B-Instruct-2507`
 - Category (optimization tracks): `data-processing`
 - Reference row (optimization tracks): `qwen3-4b-data-processing-cpu16`
-- Best-use tracks: <!-- modal, baseten, nebius, openrouter, firecrawl, lovable, white-circle, or none -->
-- Team lead: <!-- @github-handle -->
-- Branch of the public fork that holds the final code: <!-- for example work -->
+- Best-use tracks: Modal
+- Team lead: @1-ARIjitS
+- Intended public submission branch: `work`
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+Halo prepares contiguous raw text with a native BPE encoder when the tokenizer is supported. A native packer operates
+on Arrow buffers with the same groups and document boundaries as TRL. Workers write independent output shards
+concurrently.
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+The whole pinned sample ran at 3,788.7 rows/s on the base and 17,379.2 rows/s on the candidate (4.5871×).
+On an H100 host, Halo pinned 16 CPU workers and took the median of three cold launches per side. Median
+whole-launch time fell from 42.1 seconds to 21.1 seconds. Input, output digest, cold-launch, and whole-launch checks passed.
+All 16 reference comparisons passed. Qwen3 tokenization also improved; the other 14 workloads stayed within the kit's noise bands.
 
 ## How to reproduce
 
 ```bash
-# the one command from run.command in submission.yaml
+python scripts/benchmarks/reference/compare.py measure qwen3-4b-data-processing-cpu16
 ```
 
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
+The command took 1.12 minutes from an empty cache on the candidate. Clean base and candidate checkouts emitted the
+same packed-data digest.
 
 ## What it builds on
 
@@ -36,7 +41,8 @@ count, model, sequence length, batch size, seed, repeats. Then one line per meas
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+The result covers offline preparation of raw text on the pinned CPU row. It does not measure GPU training step time.
+The focused CPU tests and two-rank packing probe passed. The full port-dependent CPU suite could not complete on Modal.
 
 ## Acknowledgment
 

@@ -1,0 +1,10 @@
+{
+  "base": {
+    "seconds": 89.759016775,
+    "batch_digests_sha256": "67589e2129ce273b4c4fe5f8ac9929d8f921432493d29c87711ccf27cf3023ee"
+  },
+  "head": {
+    "seconds": 66.972123245,
+    "batch_digests_sha256": "67589e2129ce273b4c4fe5f8ac9929d8f921432493d29c87711ccf27cf3023ee"
+  }
+}

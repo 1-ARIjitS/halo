@@ -28,13 +28,13 @@ track: "opt-hf"
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
 # They aren't separate projects. Each is judged on its own.
-partner_tracks: []
+partner_tracks: ["modal"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: ""
+title: "Faster offline preparation for Qwen3 training data"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: ""
+description: "Prepare contiguous raw text with a native BPE encoder and pack supported Arrow batches without per-row Python objects. Keep the reference tokens, row order, and document boundaries unchanged."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -54,11 +54,11 @@ base_commit: "12fac07e14228bdd873c2dd06283f4f0325bb36f"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: ""       # ONE command that reproduces your result
-  config: ""        # path of the configuration it uses, if any
+  command: "python scripts/benchmarks/reference/compare.py measure qwen3-4b-data-processing-cpu16"
+  config: "scripts/benchmarks/reference/configs/preparation-fineweb-edu.yaml"
   gpus: 1           # GPUs it needs, 1 to 8, on one node
-  hardware: ""      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: null     # how long the command takes on that hardware
+  hardware: "H100"
+  minutes: 1.12
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -68,18 +68,28 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: ""        # what you measured, for example "tokens per second per GPU" or "task success"
-  unit: ""
-  baseline: null    # headline number WITHOUT your change (base commit, or the base model)
-  value: null       # the same WITH it
-  repeats: null     # how many times you measured each side. At least 3.
+  metric: rows per second over the whole pinned text sample, on 16 pinned CPUs
+  unit: rows/s
+  repeats: 3
+  baseline: 3788.7
+  value: 17379.2
   seed: null
-  conditions: ""    # anything else that fixes the measurement: batch size, context length, sampling settings
+  conditions: 'reference row qwen3-4b-data-processing-cpu16 (scripts/benchmarks/reference/rows.yaml), CPU only, 16 map workers
+    on CPUs 0-15, a cold run of the whole sample per launch, one discarded warm-up launch per side, 3 interleaved repeats
+    per side, base 12fac07e14228bdd873c2dd06283f4f0325bb36f, gain 4.5871 (+358.71%): the geometric mean of the speedups of
+    the 1 points both sides fit, a point within noise counted as 1.0 (none). Not measured: none. Checks passed on every repeat:
+    inputs, batch_digests, cold_launches, whole_launch. Seconds from launch to exit, the median base/head and the head''s
+    warm-up launch: whole sample 42.1/21.1, 21.7. Seconds the head''s median saves in the clock and from launch to exit: whole
+    sample 20.6/21.0. The head''s warm-up launch in the clock over its measured median: whole sample 1.03. CPU seconds in
+    the clock per pinned CPU and second, the median base/head: whole sample 0.71/0.13 by process tree, -/- by cgroup.'
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
-  points: []        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+  points:
+  - label: whole sample
+    baseline: 3788.7
+    value: 17379.2
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -92,9 +102,9 @@ optimization:
   category: "data-processing"
   # We recommend FineWeb to test on. Name the dataset and subset you measured on, and if it is not FineWeb,
   # explain why in `dataset_reason`.
-  dataset: ""
-  subset: ""
-  dataset_reason: ""
+  dataset: "HuggingFaceFW/fineweb-edu"
+  subset: "sample-10BT"
+  dataset_reason: "The official Qwen3 CPU16 row uses the first 100,000 rows of this FineWeb-Edu subset."
   post: ""          # Optional: address of your post on X (https://x.com/<you>/status/<number>) about your
                     # optimization, with a link to your writeup. Recommended for your final submission.
 
@@ -120,7 +130,7 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: ""          # which partner platforms you used, and for what
+  used: "Modal ran 16 official comparisons, each on one H100 host with 16 pinned CPUs. It also ran the cold reproduction, correctness tests, and diagnostic probes, and preserved raw evidence in a Volume."
   url: ""           # where to look at what you built, for example a demo
   video: ""
 
@@ -155,10 +165,18 @@ writeup: ""         # address of your writeup on your HuggingFace Space or on Lo
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
-artifacts: []       # paths with logs, traces or profiles
-agents: []          # coding agents used: - {name: "Claude Code", model: "..."}
-notes: ""           # free form: anything else the judges should know
-limitations: ""     # free form: where it does not help, what it costs, what you did not test
+artifacts:
+  - "competition/artifacts/d59f4474fe334dd9b82e038df72f0bad"
+  - "competition/artifacts/ba82c533ba9646e2bdd416b39430d2d4"
+  - "competition/artifacts/86377e4a7eec47b5a088a979ee3957d7"
+  - "competition/artifacts/reference-coverage.tar.gz"
+  - "competition/artifacts/be2b7c6c4214465da9de09303126a092"
+  - "competition/artifacts/973319492e2b48b99b20864f4528e0ca"
+  - "competition/artifacts/a0cbb75988fc441fb13e54be2d0ede4e"
+  - "competition/artifacts/b016c1994e97455282cd9f0ee0abedff"
+agents: [{name: "OpenCode", model: "openai/gpt-6.2-sol"}]
+notes: "Candidate cadc1264fadd0345a449cdfa192614e0d37fbb6f passed all 16 reference comparisons. The Qwen3 tokenization coverage row also improved; the other 14 rows stayed within the kit's noise bands. The H100 attention and collator probe evidence comes from an earlier snapshot with the same collator implementation."
+limitations: "The claimed score covers CPU data preparation, not GPU training step time. Focused CPU checks and a local two-rank packing probe passed; the full port-dependent CPU suite could not complete on Modal's container configuration."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.

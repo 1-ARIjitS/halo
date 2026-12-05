@@ -1,0 +1,216 @@
+/tmp/halo-ykdvmnz3: 512.0 GiB free
+$ git init -q --template= --initial-branch=halo-restored /tmp/halo-ykdvmnz3/head
+$ git bundle verify /halo-input/halo.bundle
+/halo-input/halo.bundle is okay
+The bundle contains these 2 refs:
+12fac07e14228bdd873c2dd06283f4f0325bb36f refs/heads/halo-base
+3825ce74e137625f192087b70586bc9e42c2f4c5 refs/heads/halo-head
+The bundle records a complete history.
+The bundle uses this hash algorithm: sha1
+$ git fetch --no-tags /halo-input/halo.bundle refs/heads/halo-base:refs/heads/halo-base refs/heads/halo-head:refs/heads/halo-head
+From /halo-input/halo.bundle
+ * [new branch]      halo-base  -> halo-base
+ * [new branch]      halo-head  -> halo-head
+$ git merge-base --is-ancestor 12fac07e14228bdd873c2dd06283f4f0325bb36f 3825ce74e137625f192087b70586bc9e42c2f4c5
+$ git cat-file -e 12fac07e14228bdd873c2dd06283f4f0325bb36f:scripts/benchmarks/reference/compare.py
+$ git diff --exit-code --name-only 12fac07e14228bdd873c2dd06283f4f0325bb36f 3825ce74e137625f192087b70586bc9e42c2f4c5 -- scripts/benchmarks/reference
+$ git checkout --detach 3825ce74e137625f192087b70586bc9e42c2f4c5
+HEAD is now at 3825ce74 Snapshot Halo patch with corrected Parquet fixture
+$ python -c '
+import os, re, subprocess
+from pathlib import Path
+from scripts.benchmarks.reference.host import available_cpu_count
+
+cpus = available_cpu_count()
+print(f'"'"'CPUs available: {cpus}; affinity: {sorted(os.sched_getaffinity(0))}'"'"')
+if cpus < 16:
+    raise SystemExit('"'"'Need 16 usable CPUs'"'"')
+ram = int(re.search(r'"'"'^MemAvailable:\s+(\d+)'"'"', Path('"'"'/proc/meminfo'"'"').read_text(), re.M)[1]) / 2**20
+print(f'"'"'Available system RAM: {ram:.1f} GiB'"'"')
+if ram < 32:
+    raise SystemExit('"'"'Need at least 32 GiB available RAM'"'"')
+gpus = subprocess.check_output(['"'"'nvidia-smi'"'"', '"'"'--query-gpu=name,uuid,driver_version,memory.free'"'"',
+                                '"'"'--format=csv,noheader,nounits'"'"'], text=True).strip().splitlines()
+print('"'"'GPU name, UUID, driver, free MiB:'"'"', gpus)
+if len(gpus) != 1 or not re.search(r'"'"'\bH100\b'"'"', gpus[0].split('"'"','"'"')[0]) or int(gpus[0].rsplit('"'"','"'"', 1)[1]) < 70000:
+    raise SystemExit('"'"'Need one H100 with at least 70000 MiB free VRAM'"'"')
+'
+CPUs available: 16; affinity: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+Available system RAM: 1023.9 GiB
+GPU name, UUID, driver, free MiB: ['NVIDIA H100 80GB HBM3, GPU-0b04b125-6188-cf9b-edea-83a5ee11d53c, 620.70.06, 81088']
+$ cc --version
+cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+Copyright (C) 2023 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+$ cc -std=c11 -shared -fPIC /tmp/halo-ykdvmnz3/probe.c -o /tmp/halo-ykdvmnz3/probe.so
+$ python -c 'import ctypes, sys; assert ctypes.CDLL(sys.argv[1]).halo_probe() == 42' /tmp/halo-ykdvmnz3/probe.so
+$ python tests/gpu/data/test_packing_isolation.py
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+12/05/2026 11:26:35 - WARNING - huggingface_hub.utils._http - Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+[INFO|configuration_utils.py:1037] 2026-12-05 11:26:35,854 >> loading configuration file config.json from cache at /tmp/halo-ykdvmnz3/hf/hub/models--Qwen--Qwen3-0.6B/snapshots/c1899de289a04d12100db370d81485cdf75e47ca/config.json
+[INFO|configuration_utils.py:1109] 2026-12-05 11:26:35,859 >> Model config Qwen3Config {
+  "architectures": [
+    "Qwen3ForCausalLM"
+  ],
+  "attention_bias": false,
+  "attention_dropout": 0.0,
+  "bos_token_id": 151643,
+  "dtype": "bfloat16",
+  "eos_token_id": 151645,
+  "head_dim": 128,
+  "hidden_act": "silu",
+  "hidden_size": 1024,
+  "initializer_range": 0.02,
+  "intermediate_size": 3072,
+  "layer_types": [
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention"
+  ],
+  "max_position_embeddings": 40960,
+  "max_window_layers": 28,
+  "model_type": "qwen3",
+  "num_attention_heads": 16,
+  "num_hidden_layers": 28,
+  "num_key_value_heads": 8,
+  "pad_token_id": null,
+  "rms_norm_eps": 1e-06,
+  "rope_parameters": {
+    "rope_theta": 1000000,
+    "rope_type": "default"
+  },
+  "sliding_window": null,
+  "tie_word_embeddings": true,
+  "transformers_version": "5.24.1",
+  "use_cache": true,
+  "use_sliding_window": false,
+  "vocab_size": 151936
+}
+
+[INFO|configuration_utils.py:1037] 2026-12-05 11:26:39,462 >> loading configuration file config.json from cache at /tmp/halo-ykdvmnz3/hf/hub/models--Qwen--Qwen3-0.6B/snapshots/c1899de289a04d12100db370d81485cdf75e47ca/config.json
+[INFO|configuration_utils.py:1109] 2026-12-05 11:26:39,463 >> Model config Qwen3Config {
+  "architectures": [
+    "Qwen3ForCausalLM"
+  ],
+  "attention_bias": false,
+  "attention_dropout": 0.0,
+  "bos_token_id": 151643,
+  "dtype": "bfloat16",
+  "eos_token_id": 151645,
+  "head_dim": 128,
+  "hidden_act": "silu",
+  "hidden_size": 1024,
+  "initializer_range": 0.02,
+  "intermediate_size": 3072,
+  "layer_types": [
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention"
+  ],
+  "max_position_embeddings": 40960,
+  "max_window_layers": 28,
+  "model_type": "qwen3",
+  "num_attention_heads": 16,
+  "num_hidden_layers": 28,
+  "num_key_value_heads": 8,
+  "pad_token_id": null,
+  "rms_norm_eps": 1e-06,
+  "rope_parameters": {
+    "rope_theta": 1000000,
+    "rope_type": "default"
+  },
+  "sliding_window": null,
+  "tie_word_embeddings": true,
+  "transformers_version": "5.24.1",
+  "use_cache": true,
+  "use_sliding_window": false,
+  "vocab_size": 151936
+}
+
+[INFO|modeling_utils.py:764] 2026-12-05 11:26:43,395 >> loading weights file model.safetensors from cache at /tmp/halo-ykdvmnz3/hf/hub/models--Qwen--Qwen3-0.6B/snapshots/c1899de289a04d12100db370d81485cdf75e47ca/model.safetensors
+[INFO|configuration_utils.py:1154] 2026-12-05 11:26:43,488 >> Generate config GenerationConfig {
+  "bos_token_id": 151643,
+  "eos_token_id": 151645,
+  "output_attentions": false,
+  "output_hidden_states": false,
+  "use_cache": true
+}
+
+
+Loading weights:   0%|          | 0/311 [00:00<?, ?it/s]
+Loading weights: 100%|██████████| 311/311 [00:00<00:00, 7297.01it/s]
+[INFO|configuration_utils.py:1110] 2026-12-05 11:26:44,050 >> loading configuration file generation_config.json from cache at /tmp/halo-ykdvmnz3/hf/hub/models--Qwen--Qwen3-0.6B/snapshots/c1899de289a04d12100db370d81485cdf75e47ca/generation_config.json
+[INFO|configuration_utils.py:1154] 2026-12-05 11:26:44,050 >> Generate config GenerationConfig {
+  "bos_token_id": 151643,
+  "do_sample": true,
+  "eos_token_id": [
+    151645,
+    151643
+  ],
+  "pad_token_id": 151643,
+  "temperature": 0.6,
+  "top_k": 20,
+  "top_p": 0.95
+}
+
+[Rank 0] [isolation] max|Δlogits| on doc B when the PRECEDING doc A changes = 0.000000
+[Rank 0] [control]   max|Δlogits| on doc B with a dense mask (leak expected) = 11.218750
+[Rank 0] 
+--- checks ---
+[Rank 0]   doc_b_unmoved_by_preceding_doc: PASS
+[Rank 0]   dense_mask_control_leaks: PASS
+[Rank 0] 
+RESULT: PASS
+__HALO_TEST_RESULT__ {"status": "pass", "checks": {"doc_b_unmoved_by_preceding_doc": true, "dense_mask_control_leaks": true}, "metrics": {}}

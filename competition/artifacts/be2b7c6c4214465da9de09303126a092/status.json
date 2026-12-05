@@ -1,0 +1,11 @@
+{
+  "run_id": "be2b7c6c4214465da9de09303126a092",
+  "mode": "distributed",
+  "base": "12fac07e14228bdd873c2dd06283f4f0325bb36f",
+  "head": "cadc1264fadd0345a449cdfa192614e0d37fbb6f",
+  "row": "qwen3-4b-data-processing-cpu16",
+  "image": "public.ecr.aws/whitecircle/halo:hopper-1.3.0",
+  "cpu_only": true,
+  "passed": true,
+  "wall_seconds": 72.4
+}

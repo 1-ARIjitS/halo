@@ -1,0 +1,61 @@
+/tmp/halo-yju8cxo7: 512.0 GiB free
+$ git init -q --template= --initial-branch=halo-restored /tmp/halo-yju8cxo7/head
+$ git bundle verify /halo-input/halo.bundle
+/halo-input/halo.bundle is okay
+The bundle contains these 2 refs:
+12fac07e14228bdd873c2dd06283f4f0325bb36f refs/heads/halo-base
+cadc1264fadd0345a449cdfa192614e0d37fbb6f refs/heads/halo-head
+The bundle records a complete history.
+The bundle uses this hash algorithm: sha1
+$ git fetch --no-tags /halo-input/halo.bundle refs/heads/halo-base:refs/heads/halo-base refs/heads/halo-head:refs/heads/halo-head
+From /halo-input/halo.bundle
+ * [new branch]      halo-base  -> halo-base
+ * [new branch]      halo-head  -> halo-head
+$ git merge-base --is-ancestor 12fac07e14228bdd873c2dd06283f4f0325bb36f cadc1264fadd0345a449cdfa192614e0d37fbb6f
+$ git cat-file -e 12fac07e14228bdd873c2dd06283f4f0325bb36f:scripts/benchmarks/reference/compare.py
+$ git diff --exit-code --name-only 12fac07e14228bdd873c2dd06283f4f0325bb36f cadc1264fadd0345a449cdfa192614e0d37fbb6f -- scripts/benchmarks/reference
+$ git checkout --detach cadc1264fadd0345a449cdfa192614e0d37fbb6f
+HEAD is now at cadc1264 Snapshot Halo acceleration with memory-mapped Parquet fallback
+$ cc --version
+cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+Copyright (C) 2023 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+$ cc -std=c11 -shared -fPIC /tmp/halo-yju8cxo7/probe.c -o /tmp/halo-yju8cxo7/probe.so
+$ python -c 'import ctypes, sys; assert ctypes.CDLL(sys.argv[1]).halo_probe() == 42' /tmp/halo-yju8cxo7/probe.so
+$ git worktree add --detach /tmp/halo-yju8cxo7/base 12fac07e14228bdd873c2dd06283f4f0325bb36f
+Preparing worktree (detached HEAD 12fac07e)
+HEAD is now at 12fac07e Preview a row at 1 or 2 repeats, never a judged result
+$ python -c '
+from pathlib import Path
+import halo
+
+source = Path(halo.__file__).resolve()
+print(f'"'"'Halo import: {source}'"'"')
+if source != Path.cwd() / '"'"'halo/__init__.py'"'"':
+    raise SystemExit('"'"'Halo did not import from this checkout'"'"')
+'
+Halo import: /tmp/halo-yju8cxo7/base/halo/__init__.py
+$ python -c '
+from pathlib import Path
+import halo
+
+source = Path(halo.__file__).resolve()
+print(f'"'"'Halo import: {source}'"'"')
+if source != Path.cwd() / '"'"'halo/__init__.py'"'"':
+    raise SystemExit('"'"'Halo did not import from this checkout'"'"')
+'
+Halo import: /tmp/halo-yju8cxo7/head/halo/__init__.py
+$ python -m torch.distributed.run --standalone --nproc-per-node=2 /halo-input/distributed.py /tmp/halo-yju8cxo7/results/base
+/usr/local/lib/python3.12/dist-packages/fla/utils/hardware.py:62: UserWarning: Triton is not supported on current platform, roll back to CPU.
+  _cpu_device_warning()
+/usr/local/lib/python3.12/dist-packages/fla/utils/hardware.py:62: UserWarning: Triton is not supported on current platform, roll back to CPU.
+  _cpu_device_warning()
+packing the train split (num_proc=2):   0%|          | 0/3 [00:00<?, ? examples/s]packing the train split (num_proc=2):  33%|███▎      | 1/3 [00:00<00:00,  3.00 examples/s]packing the train split (num_proc=2): 100%|██████████| 3/3 [00:00<00:00,  6.45 examples/s]
+packing the train split (num_proc=2):   0%|          | 0/3 [00:00<?, ? examples/s]packing the train split (num_proc=2):  33%|███▎      | 1/3 [00:00<00:00,  4.03 examples/s]packing the train split (num_proc=2): 100%|██████████| 3/3 [00:00<00:00,  7.83 examples/s]
+$ python -m torch.distributed.run --standalone --nproc-per-node=2 /halo-input/distributed.py /tmp/halo-yju8cxo7/results/head
+/usr/local/lib/python3.12/dist-packages/fla/utils/hardware.py:62: UserWarning: Triton is not supported on current platform, roll back to CPU.
+  _cpu_device_warning()
+/usr/local/lib/python3.12/dist-packages/fla/utils/hardware.py:62: UserWarning: Triton is not supported on current platform, roll back to CPU.
+  _cpu_device_warning()

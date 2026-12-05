@@ -1,0 +1,243 @@
+/tmp/halo-gd84f377: 512.0 GiB free
+$ git init -q --template= --initial-branch=halo-restored /tmp/halo-gd84f377/head
+$ git bundle verify /halo-input/halo.bundle
+/halo-input/halo.bundle is okay
+The bundle contains these 2 refs:
+12fac07e14228bdd873c2dd06283f4f0325bb36f refs/heads/halo-base
+3825ce74e137625f192087b70586bc9e42c2f4c5 refs/heads/halo-head
+The bundle records a complete history.
+The bundle uses this hash algorithm: sha1
+$ git fetch --no-tags /halo-input/halo.bundle refs/heads/halo-base:refs/heads/halo-base refs/heads/halo-head:refs/heads/halo-head
+From /halo-input/halo.bundle
+ * [new branch]      halo-base  -> halo-base
+ * [new branch]      halo-head  -> halo-head
+$ git merge-base --is-ancestor 12fac07e14228bdd873c2dd06283f4f0325bb36f 3825ce74e137625f192087b70586bc9e42c2f4c5
+$ git cat-file -e 12fac07e14228bdd873c2dd06283f4f0325bb36f:scripts/benchmarks/reference/compare.py
+$ git diff --exit-code --name-only 12fac07e14228bdd873c2dd06283f4f0325bb36f 3825ce74e137625f192087b70586bc9e42c2f4c5 -- scripts/benchmarks/reference
+$ git checkout --detach 3825ce74e137625f192087b70586bc9e42c2f4c5
+HEAD is now at 3825ce74 Snapshot Halo patch with corrected Parquet fixture
+$ python -c '
+import os, re, subprocess
+from pathlib import Path
+from scripts.benchmarks.reference.host import available_cpu_count
+
+cpus = available_cpu_count()
+print(f'"'"'CPUs available: {cpus}; affinity: {sorted(os.sched_getaffinity(0))}'"'"')
+if cpus < 16:
+    raise SystemExit('"'"'Need 16 usable CPUs'"'"')
+ram = int(re.search(r'"'"'^MemAvailable:\s+(\d+)'"'"', Path('"'"'/proc/meminfo'"'"').read_text(), re.M)[1]) / 2**20
+print(f'"'"'Available system RAM: {ram:.1f} GiB'"'"')
+if ram < 32:
+    raise SystemExit('"'"'Need at least 32 GiB available RAM'"'"')
+gpus = subprocess.check_output(['"'"'nvidia-smi'"'"', '"'"'--query-gpu=name,uuid,driver_version,memory.free'"'"',
+                                '"'"'--format=csv,noheader,nounits'"'"'], text=True).strip().splitlines()
+print('"'"'GPU name, UUID, driver, free MiB:'"'"', gpus)
+if len(gpus) != 1 or not re.search(r'"'"'\bH100\b'"'"', gpus[0].split('"'"','"'"')[0]) or int(gpus[0].rsplit('"'"','"'"', 1)[1]) < 70000:
+    raise SystemExit('"'"'Need one H100 with at least 70000 MiB free VRAM'"'"')
+'
+CPUs available: 16; affinity: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+Available system RAM: 846.4 GiB
+GPU name, UUID, driver, free MiB: ['NVIDIA H100 80GB HBM3, GPU-6e4bdd17-f3c4-5cdb-9dff-b445a99a0afe, 620.70.06, 81089']
+$ cc --version
+cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+Copyright (C) 2023 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+$ cc -std=c11 -shared -fPIC /tmp/halo-gd84f377/probe.c -o /tmp/halo-gd84f377/probe.so
+$ python -c 'import ctypes, sys; assert ctypes.CDLL(sys.argv[1]).halo_probe() == 42' /tmp/halo-gd84f377/probe.so
+$ git worktree add --detach /tmp/halo-gd84f377/base 12fac07e14228bdd873c2dd06283f4f0325bb36f
+Preparing worktree (detached HEAD 12fac07e)
+HEAD is now at 12fac07e Preview a row at 1 or 2 repeats, never a judged result
+$ python -c '
+from pathlib import Path
+import halo
+
+source = Path(halo.__file__).resolve()
+print(f'"'"'Halo import: {source}'"'"')
+if source != Path.cwd() / '"'"'halo/__init__.py'"'"':
+    raise SystemExit('"'"'Halo did not import from this checkout'"'"')
+'
+Halo import: /tmp/halo-gd84f377/base/halo/__init__.py
+$ python -c '
+from pathlib import Path
+import halo
+
+source = Path(halo.__file__).resolve()
+print(f'"'"'Halo import: {source}'"'"')
+if source != Path.cwd() / '"'"'halo/__init__.py'"'"':
+    raise SystemExit('"'"'Halo did not import from this checkout'"'"')
+'
+Halo import: /tmp/halo-gd84f377/head/halo/__init__.py
+$ python scripts/benchmarks/reference/compare.py data qwen3-4b-data-processing-cpu16 --root /tmp/halo-gd84f377/collator
+[compare] scratch root /tmp/halo-gd84f377/collator (from --root)
+/usr/local/lib/python3.12/dist-packages/fla/utils/hardware.py:62: UserWarning: Triton is not supported on current platform, roll back to CPU.
+  _cpu_device_warning()
+{
+ "repo": "HuggingFaceFW/fineweb-edu",
+ "revision": "87f09149ef4734204d70ed1d046ddc9ca3f2b8f9",
+ "file": "sample/10BT/000_00000.parquet",
+ "rows": 100000,
+ "columns": [
+  "id",
+  "text"
+ ],
+ "file_sha256": "6c28be092469c33d983d50786511908b4a77261e8dda3c677e8c2d04f1889bcf",
+ "text_sha256": "387c4828c71b4461d730216b73216f3bd748445a3dada02bd49e5a1d554933c5"
+}
+[compare] qwen3-4b-data-processing-cpu16 text_sha256: sha256 387c4828c71b4461d730216b73216f3bd748445a3dada02bd49e5a1d554933c5
+[compare] qwen3-4b-data-processing-cpu16 file_sha256: sha256 6c28be092469c33d983d50786511908b4a77261e8dda3c677e8c2d04f1889bcf
+$ python /halo-input/collator.py /tmp/halo-gd84f377/collator /tmp/halo-gd84f377/results/base
+Fetching 7 files:   0%|          | 0/7 [00:00<?, ?it/s]Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+12/05/2026 11:49:43 - WARNING - huggingface_hub.utils._http - Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Fetching 7 files:  71%|███████▏  | 5/7 [00:00<00:00, 44.95it/s]Fetching 7 files: 100%|██████████| 7/7 [00:00<00:00, 20.85it/s]
+[INFO|configuration_utils.py:1035] 2026-12-05 11:49:44,113 >> loading configuration file /tmp/halo-gd84f377/hf/hub/models--Qwen--Qwen3-4B-Instruct-2507/snapshots/cdbee75f17c01a7cc42f958dc650907174af0554/config.json
+[INFO|configuration_utils.py:1109] 2026-12-05 11:49:44,119 >> Model config Qwen3Config {
+  "architectures": [
+    "Qwen3ForCausalLM"
+  ],
+  "attention_bias": false,
+  "attention_dropout": 0.0,
+  "bos_token_id": 151643,
+  "dtype": "bfloat16",
+  "eos_token_id": 151645,
+  "head_dim": 128,
+  "hidden_act": "silu",
+  "hidden_size": 2560,
+  "initializer_range": 0.02,
+  "intermediate_size": 9728,
+  "layer_types": [
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention"
+  ],
+  "max_position_embeddings": 262144,
+  "max_window_layers": 36,
+  "model_type": "qwen3",
+  "num_attention_heads": 32,
+  "num_hidden_layers": 36,
+  "num_key_value_heads": 8,
+  "pad_token_id": null,
+  "rms_norm_eps": 1e-06,
+  "rope_parameters": {
+    "rope_theta": 5000000,
+    "rope_type": "default"
+  },
+  "sliding_window": null,
+  "tie_word_embeddings": true,
+  "transformers_version": "5.24.1",
+  "use_cache": true,
+  "use_sliding_window": false,
+  "vocab_size": 151936
+}
+
+{"padding_free": {"digest": "85d16da129bbdaf835f33a506d260ad50b74deea6754a686c5f99b3b5c393885", "median_seconds": 0.0016146729199999754, "iqr_seconds": 1.6718000000535797e-06, "documents": 32, "tokens": 7359}, "packed": {"digest": "85d16da129bbdaf835f33a506d260ad50b74deea6754a686c5f99b3b5c393885", "median_seconds": 0.0028669889100000033, "iqr_seconds": 8.392545000006791e-06, "documents": 32, "tokens": 7359}}
+$ python /halo-input/collator.py /tmp/halo-gd84f377/collator /tmp/halo-gd84f377/results/head
+Fetching 7 files:   0%|          | 0/7 [00:00<?, ?it/s]Fetching 7 files: 100%|██████████| 7/7 [00:00<00:00, 2105.42it/s]
+[INFO|configuration_utils.py:1035] 2026-12-05 11:50:05,228 >> loading configuration file /tmp/halo-gd84f377/hf/hub/models--Qwen--Qwen3-4B-Instruct-2507/snapshots/cdbee75f17c01a7cc42f958dc650907174af0554/config.json
+[INFO|configuration_utils.py:1109] 2026-12-05 11:50:05,233 >> Model config Qwen3Config {
+  "architectures": [
+    "Qwen3ForCausalLM"
+  ],
+  "attention_bias": false,
+  "attention_dropout": 0.0,
+  "bos_token_id": 151643,
+  "dtype": "bfloat16",
+  "eos_token_id": 151645,
+  "head_dim": 128,
+  "hidden_act": "silu",
+  "hidden_size": 2560,
+  "initializer_range": 0.02,
+  "intermediate_size": 9728,
+  "layer_types": [
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention",
+    "full_attention"
+  ],
+  "max_position_embeddings": 262144,
+  "max_window_layers": 36,
+  "model_type": "qwen3",
+  "num_attention_heads": 32,
+  "num_hidden_layers": 36,
+  "num_key_value_heads": 8,
+  "pad_token_id": null,
+  "rms_norm_eps": 1e-06,
+  "rope_parameters": {
+    "rope_theta": 5000000,
+    "rope_type": "default"
+  },
+  "sliding_window": null,
+  "tie_word_embeddings": true,
+  "transformers_version": "5.24.1",
+  "use_cache": true,
+  "use_sliding_window": false,
+  "vocab_size": 151936
+}
+
+{"padding_free": {"digest": "85d16da129bbdaf835f33a506d260ad50b74deea6754a686c5f99b3b5c393885", "median_seconds": 0.0005668535599999559, "iqr_seconds": 8.231992499965171e-06, "documents": 32, "tokens": 7359}, "packed": {"digest": "85d16da129bbdaf835f33a506d260ad50b74deea6754a686c5f99b3b5c393885", "median_seconds": 0.000824205954999968, "iqr_seconds": 7.341779999876547e-06, "documents": 32, "tokens": 7359}}

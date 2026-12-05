@@ -1,0 +1,16 @@
+{
+  "padding_free": {
+    "digest": "85d16da129bbdaf835f33a506d260ad50b74deea6754a686c5f99b3b5c393885",
+    "median_seconds": 0.0005668535599999559,
+    "iqr_seconds": 8.231992499965171e-06,
+    "documents": 32,
+    "tokens": 7359
+  },
+  "packed": {
+    "digest": "85d16da129bbdaf835f33a506d260ad50b74deea6754a686c5f99b3b5c393885",
+    "median_seconds": 0.000824205954999968,
+    "iqr_seconds": 7.341779999876547e-06,
+    "documents": 32,
+    "tokens": 7359
+  }
+}

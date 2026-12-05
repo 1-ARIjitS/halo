@@ -1,0 +1,48 @@
+{
+  "bfd": {
+    "content_sha256": "706ca0fa2309e63ec79bf01df469a979e9b846531d84470364dc386e2e029dc9",
+    "batch_digests": {
+      "0": [
+        "54f1b3b221d19097",
+        "325031f611dd4181",
+        "b5b255961ab6f0c4",
+        "8ea4eab257adc0ab",
+        "2b4f02c60a4abeb9",
+        "ce69eb448daa4972",
+        "3bc206a28edd1361"
+      ]
+    },
+    "digest_columns": [
+      "input_ids",
+      "labels",
+      "seq_lengths"
+    ],
+    "digest_block_rows": 256,
+    "rows": 1543,
+    "tokens": 49339
+  },
+  "bfd_split": {
+    "content_sha256": "bea7d663e8ad557c56d2df2a100524d3d0982335c3f2dfc7edae1987bfb707ca",
+    "batch_digests": {
+      "0": [
+        "105824e0130e7955",
+        "dbb4aec593db04a8",
+        "f6430058eb228999",
+        "98e316770422ce12",
+        "40ca8732f981d805",
+        "81b04cb51d9f7a72",
+        "d789dcfd62b5bbe5",
+        "9aadeac9473df1fb",
+        "8eb7762b1eff2532"
+      ]
+    },
+    "digest_columns": [
+      "input_ids",
+      "labels",
+      "seq_lengths"
+    ],
+    "digest_block_rows": 256,
+    "rows": 2090,
+    "tokens": 66820
+  }
+}
