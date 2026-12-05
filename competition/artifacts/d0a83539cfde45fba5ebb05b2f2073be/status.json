@@ -1,0 +1,11 @@
+{
+  "run_id": "d0a83539cfde45fba5ebb05b2f2073be",
+  "mode": "run",
+  "base": "12fac07e14228bdd873c2dd06283f4f0325bb36f",
+  "head": "07dab6df4c7c286f9388403ffbe12d3fc9516ff3",
+  "row": "inkling2-small-tokenization-cpu16",
+  "image": "public.ecr.aws/whitecircle/halo:hopper-1.3.0",
+  "cpu_only": false,
+  "passed": true,
+  "wall_seconds": 344.5
+}

@@ -1,0 +1,114 @@
+/tmp/halo-mi58mf2v: 512.0 GiB free
+$ git init -q --template= --initial-branch=halo-restored /tmp/halo-mi58mf2v/head
+$ git bundle verify /halo-input/halo.bundle
+/halo-input/halo.bundle is okay
+The bundle contains these 2 refs:
+12fac07e14228bdd873c2dd06283f4f0325bb36f refs/heads/halo-base
+07dab6df4c7c286f9388403ffbe12d3fc9516ff3 refs/heads/halo-head
+The bundle records a complete history.
+The bundle uses this hash algorithm: sha1
+$ git fetch --no-tags /halo-input/halo.bundle refs/heads/halo-base:refs/heads/halo-base refs/heads/halo-head:refs/heads/halo-head
+From /halo-input/halo.bundle
+ * [new branch]      halo-base  -> halo-base
+ * [new branch]      halo-head  -> halo-head
+$ git merge-base --is-ancestor 12fac07e14228bdd873c2dd06283f4f0325bb36f 07dab6df4c7c286f9388403ffbe12d3fc9516ff3
+$ git cat-file -e 12fac07e14228bdd873c2dd06283f4f0325bb36f:scripts/benchmarks/reference/compare.py
+$ git diff --exit-code --name-only 12fac07e14228bdd873c2dd06283f4f0325bb36f 07dab6df4c7c286f9388403ffbe12d3fc9516ff3 -- scripts/benchmarks/reference
+$ git checkout --detach 07dab6df4c7c286f9388403ffbe12d3fc9516ff3
+HEAD is now at 07dab6df Snapshot shared BPE vocabulary lookup and ordered merge heap
+$ python -c '
+import os, re, subprocess
+from pathlib import Path
+from scripts.benchmarks.reference.host import available_cpu_count
+
+cpus = available_cpu_count()
+print(f'"'"'CPUs available: {cpus}; affinity: {sorted(os.sched_getaffinity(0))}'"'"')
+if cpus < 16:
+    raise SystemExit('"'"'Need 16 usable CPUs'"'"')
+ram = int(re.search(r'"'"'^MemAvailable:\s+(\d+)'"'"', Path('"'"'/proc/meminfo'"'"').read_text(), re.M)[1]) / 2**20
+print(f'"'"'Available system RAM: {ram:.1f} GiB'"'"')
+if ram < 32:
+    raise SystemExit('"'"'Need at least 32 GiB available RAM'"'"')
+gpus = subprocess.check_output(['"'"'nvidia-smi'"'"', '"'"'--query-gpu=name,uuid,driver_version,memory.free'"'"',
+                                '"'"'--format=csv,noheader,nounits'"'"'], text=True).strip().splitlines()
+print('"'"'GPU name, UUID, driver, free MiB:'"'"', gpus)
+if len(gpus) != 1 or not re.search(r'"'"'\bH100\b'"'"', gpus[0].split('"'"','"'"')[0]) or int(gpus[0].rsplit('"'"','"'"', 1)[1]) < 70000:
+    raise SystemExit('"'"'Need one H100 with at least 70000 MiB free VRAM'"'"')
+'
+CPUs available: 16; affinity: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+Available system RAM: 1023.9 GiB
+GPU name, UUID, driver, free MiB: ['NVIDIA H100 80GB HBM3, GPU-ead0b9dc-b142-a4f9-7dc9-77847a939ea2, 620.70.06, 81089']
+$ cc --version
+cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+Copyright (C) 2023 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+$ cc -std=c11 -shared -fPIC /tmp/halo-mi58mf2v/probe.c -o /tmp/halo-mi58mf2v/probe.so
+$ python -c 'import ctypes, sys; assert ctypes.CDLL(sys.argv[1]).halo_probe() == 42' /tmp/halo-mi58mf2v/probe.so
+$ python scripts/benchmarks/reference/compare.py data muse-glimmer-30b-data-processing-cpu16 --root /tmp/halo-mi58mf2v/ref
+[compare] scratch root /tmp/halo-mi58mf2v/ref (from --root)
+/usr/local/lib/python3.12/dist-packages/fla/utils/hardware.py:62: UserWarning: Triton is not supported on current platform, roll back to CPU.
+  _cpu_device_warning()
+{
+ "repo": "HuggingFaceFW/fineweb-edu",
+ "revision": "87f09149ef4734204d70ed1d046ddc9ca3f2b8f9",
+ "file": "sample/10BT/000_00000.parquet",
+ "rows": 100000,
+ "columns": [
+  "id",
+  "text"
+ ],
+ "file_sha256": "6c28be092469c33d983d50786511908b4a77261e8dda3c677e8c2d04f1889bcf",
+ "text_sha256": "387c4828c71b4461d730216b73216f3bd748445a3dada02bd49e5a1d554933c5"
+}
+[compare] muse-glimmer-30b-data-processing-cpu16 text_sha256: sha256 387c4828c71b4461d730216b73216f3bd748445a3dada02bd49e5a1d554933c5
+[compare] muse-glimmer-30b-data-processing-cpu16 file_sha256: sha256 6c28be092469c33d983d50786511908b4a77261e8dda3c677e8c2d04f1889bcf
+$ python scripts/benchmarks/reference/compare.py run muse-glimmer-30b-data-processing-cpu16 --base 12fac07e14228bdd873c2dd06283f4f0325bb36f --root /tmp/halo-mi58mf2v/ref --repeats 3 --out /tmp/halo-mi58mf2v/results
+[compare] scratch root /tmp/halo-mi58mf2v/ref (from --root)
+[compare] muse-glimmer-30b-data-processing-cpu16: 6 measured launches and 2 discarded warm-up launches, each a cold data-processing run over the whole sample on 16 pinned CPUs. A launch an earlier run of the same base, head and kit finished is read back.
+
+Fetching 7 files:   0%|          | 0/7 [00:00<?, ?it/s]Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+
+Fetching 7 files: 100%|██████████| 7/7 [00:01<00:00,  3.74it/s]
+Fetching 7 files: 100%|██████████| 7/7 [00:01<00:00,  3.74it/s]
+[compare] muse-glimmer-30b-data-processing-cpu16 whole sample head in /tmp/halo-mi58mf2v/results/sample/warm-up-head
+[compare] muse-glimmer-30b-data-processing-cpu16 whole sample base in /tmp/halo-mi58mf2v/results/sample/warm-up-base
+[compare] muse-glimmer-30b-data-processing-cpu16 whole sample base in /tmp/halo-mi58mf2v/results/sample/base-1
+[compare] muse-glimmer-30b-data-processing-cpu16 whole sample head in /tmp/halo-mi58mf2v/results/sample/head-1
+[compare] muse-glimmer-30b-data-processing-cpu16 whole sample head in /tmp/halo-mi58mf2v/results/sample/head-2
+[compare] muse-glimmer-30b-data-processing-cpu16 whole sample base in /tmp/halo-mi58mf2v/results/sample/base-2
+[compare] muse-glimmer-30b-data-processing-cpu16 whole sample base in /tmp/halo-mi58mf2v/results/sample/base-3
+[compare] muse-glimmer-30b-data-processing-cpu16 whole sample head in /tmp/halo-mi58mf2v/results/sample/head-3
+muse-glimmer-30b-data-processing-cpu16: base 12fac07e1422, head 07dab6df4c7c
+CPU only: 16 map workers on CPUs 0-15
+point                          base rows/s         head rows/s  speedup  checks
+whole sample                       3,719.1            13,978.2    3.758  inputs ok, batch_digests ok, cold_launches ok, whole_launch ok
+gain (geometric mean over 1 of 1 points): 3.758 (+275.8%, 1 points outside noise)
+[compare] wrote /tmp/halo-mi58mf2v/results/result.json
+$ python scripts/benchmarks/reference/compare.py report /tmp/halo-mi58mf2v/results
+muse-glimmer-30b-data-processing-cpu16: base 12fac07e1422, head 07dab6df4c7c
+CPU only: 16 map workers on CPUs 0-15
+point                          base rows/s         head rows/s  speedup  checks
+whole sample                       3,719.1            13,978.2    3.758  inputs ok, batch_digests ok, cold_launches ok, whole_launch ok
+gain (geometric mean over 1 of 1 points): 3.758 (+275.8%, 1 points outside noise)
+
+result:
+  metric: rows per second over the whole pinned text sample, on 16 pinned CPUs
+  unit: rows/s
+  repeats: 3
+  baseline: 3719.1
+  value: 13978.2
+  conditions: 'reference row muse-glimmer-30b-data-processing-cpu16 (scripts/benchmarks/reference/rows.yaml), CPU only, 16
+    map workers on CPUs 0-15, a cold run of the whole sample per launch, one discarded warm-up launch per side, 3 interleaved
+    repeats per side, base 12fac07e14228bdd873c2dd06283f4f0325bb36f, gain 3.7585 (+275.85%): the geometric mean of the speedups
+    of the 1 points both sides fit, a point within noise counted as 1.0 (none). Not measured: none. Checks passed on every
+    repeat: inputs, batch_digests, cold_launches, whole_launch. Seconds from launch to exit, the median base/head and the
+    head''s warm-up launch: whole sample 46.2/26.0, 27.6. Seconds the head''s median saves in the clock and from launch to
+    exit: whole sample 19.7/20.2. The head''s warm-up launch in the clock over its measured median: whole sample 1.03. CPU
+    seconds in the clock per pinned CPU and second, the median base/head: whole sample 0.65/0.13 by process tree, -/- by cgroup.'
+  points:
+  - label: whole sample
+    baseline: 3719.1
+    value: 13978.2
+

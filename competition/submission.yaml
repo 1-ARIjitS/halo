@@ -58,7 +58,7 @@ run:
   config: "scripts/benchmarks/reference/configs/preparation-fineweb-edu.yaml"
   gpus: 1           # GPUs it needs, 1 to 8, on one node
   hardware: "H100"
-  minutes: 1.12
+  minutes: 1.08
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -71,25 +71,25 @@ result:
   metric: rows per second over the whole pinned text sample, on 16 pinned CPUs
   unit: rows/s
   repeats: 3
-  baseline: 3788.7
-  value: 17379.2
+  baseline: 3384.0
+  value: 15236.9
   seed: null
   conditions: 'reference row qwen3-4b-data-processing-cpu16 (scripts/benchmarks/reference/rows.yaml), CPU only, 16 map workers
     on CPUs 0-15, a cold run of the whole sample per launch, one discarded warm-up launch per side, 3 interleaved repeats
-    per side, base 12fac07e14228bdd873c2dd06283f4f0325bb36f, gain 4.5871 (+358.71%): the geometric mean of the speedups of
+    per side, base 12fac07e14228bdd873c2dd06283f4f0325bb36f, gain 4.5027 (+350.27%): the geometric mean of the speedups of
     the 1 points both sides fit, a point within noise counted as 1.0 (none). Not measured: none. Checks passed on every repeat:
     inputs, batch_digests, cold_launches, whole_launch. Seconds from launch to exit, the median base/head and the head''s
-    warm-up launch: whole sample 42.1/21.1, 21.7. Seconds the head''s median saves in the clock and from launch to exit: whole
-    sample 20.6/21.0. The head''s warm-up launch in the clock over its measured median: whole sample 1.03. CPU seconds in
-    the clock per pinned CPU and second, the median base/head: whole sample 0.71/0.13 by process tree, -/- by cgroup.'
+    warm-up launch: whole sample 48.1/24.7, 25.6. Seconds the head''s median saves in the clock and from launch to exit: whole
+    sample 23.0/23.4. The head''s warm-up launch in the clock over its measured median: whole sample 1.01. CPU seconds in
+    the clock per pinned CPU and second, the median base/head: whole sample 0.70/0.13 by process tree, -/- by cgroup.'
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
   points:
   - label: whole sample
-    baseline: 3788.7
-    value: 17379.2
+    baseline: 3384.0
+    value: 15236.9
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -166,16 +166,16 @@ writeup: ""         # address of your writeup on your HuggingFace Space or on Lo
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
 artifacts:
-  - "competition/artifacts/d59f4474fe334dd9b82e038df72f0bad"
-  - "competition/artifacts/ba82c533ba9646e2bdd416b39430d2d4"
-  - "competition/artifacts/86377e4a7eec47b5a088a979ee3957d7"
-  - "competition/artifacts/reference-coverage.tar.gz"
+  - "competition/artifacts/c43fbf17b29a4ed29f22eb03a7063855"
+  - "competition/artifacts/2b351202aa5d43f69a18dba5175b0a79"
+  - "competition/artifacts/ebebd00df1b34e9eba4df257d87d285e"
+  - "competition/artifacts/40500c67d15c4bdd82bd37d450582fdb"
+  - "competition/artifacts/global-coverage.tar.gz"
   - "competition/artifacts/be2b7c6c4214465da9de09303126a092"
-  - "competition/artifacts/973319492e2b48b99b20864f4528e0ca"
   - "competition/artifacts/a0cbb75988fc441fb13e54be2d0ede4e"
   - "competition/artifacts/b016c1994e97455282cd9f0ee0abedff"
 agents: [{name: "OpenCode", model: "openai/gpt-6.2-sol"}]
-notes: "Candidate cadc1264fadd0345a449cdfa192614e0d37fbb6f passed all 16 reference comparisons. The Qwen3 tokenization coverage row also improved; the other 14 rows stayed within the kit's noise bands. The H100 attention and collator probe evidence comes from an earlier snapshot with the same collator implementation."
+notes: "Candidate 07dab6df4c7c286f9388403ffbe12d3fc9516ff3 passed all 16 reference comparisons with positive gains beyond each row's noise band. All 8 tokenizers matched the full reference outputs. The Qwen3 tokenization coverage row also improved. The H100 attention and collator probe evidence comes from an earlier snapshot with the same collator implementation."
 limitations: "The claimed score covers CPU data preparation, not GPU training step time. Focused CPU checks and a local two-rank packing probe passed; the full port-dependent CPU suite could not complete on Modal's container configuration."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.

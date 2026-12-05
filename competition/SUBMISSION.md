@@ -21,10 +21,10 @@ concurrently.
 
 ## Result
 
-The whole pinned sample ran at 3,788.7 rows/s on the base and 17,379.2 rows/s on the candidate (4.5871×).
+The whole pinned sample ran at 3,384.0 rows/s on the base and 15,236.9 rows/s on the candidate (4.5027×).
 On an H100 host, Halo pinned 16 CPU workers and took the median of three cold launches per side. Median
-whole-launch time fell from 42.1 seconds to 21.1 seconds. Input, output digest, cold-launch, and whole-launch checks passed.
-All 16 reference comparisons passed. Qwen3 tokenization also improved; the other 14 workloads stayed within the kit's noise bands.
+whole-launch time fell from 48.1 seconds to 24.7 seconds. Input, output digest, cold-launch, and whole-launch checks passed.
+All 16 reference comparisons passed with positive gains beyond each row's noise band. Qwen3 tokenization also improved; the other 14 workloads improved too.
 
 ## How to reproduce
 
@@ -32,7 +32,7 @@ All 16 reference comparisons passed. Qwen3 tokenization also improved; the other
 python scripts/benchmarks/reference/compare.py measure qwen3-4b-data-processing-cpu16
 ```
 
-The command took 1.12 minutes from an empty cache on the candidate. Clean base and candidate checkouts emitted the
+The command took 1.08 minutes from an empty cache on the candidate. Clean base and candidate checkouts emitted the
 same packed-data digest.
 
 ## What it builds on

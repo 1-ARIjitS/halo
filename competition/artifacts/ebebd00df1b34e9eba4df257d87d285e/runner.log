@@ -1,0 +1,93 @@
+/tmp/halo-8_6pg63j: 512.0 GiB free
+$ git init -q --template= --initial-branch=halo-restored /tmp/halo-8_6pg63j/head
+$ git bundle verify /halo-input/halo.bundle
+/halo-input/halo.bundle is okay
+The bundle contains these 2 refs:
+12fac07e14228bdd873c2dd06283f4f0325bb36f refs/heads/halo-base
+07dab6df4c7c286f9388403ffbe12d3fc9516ff3 refs/heads/halo-head
+The bundle records a complete history.
+The bundle uses this hash algorithm: sha1
+$ git fetch --no-tags /halo-input/halo.bundle refs/heads/halo-base:refs/heads/halo-base refs/heads/halo-head:refs/heads/halo-head
+From /halo-input/halo.bundle
+ * [new branch]      halo-base  -> halo-base
+ * [new branch]      halo-head  -> halo-head
+$ git merge-base --is-ancestor 12fac07e14228bdd873c2dd06283f4f0325bb36f 07dab6df4c7c286f9388403ffbe12d3fc9516ff3
+$ git cat-file -e 12fac07e14228bdd873c2dd06283f4f0325bb36f:scripts/benchmarks/reference/compare.py
+$ git diff --exit-code --name-only 12fac07e14228bdd873c2dd06283f4f0325bb36f 07dab6df4c7c286f9388403ffbe12d3fc9516ff3 -- scripts/benchmarks/reference
+$ git checkout --detach 07dab6df4c7c286f9388403ffbe12d3fc9516ff3
+HEAD is now at 07dab6df Snapshot shared BPE vocabulary lookup and ordered merge heap
+$ cc --version
+cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+Copyright (C) 2023 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+$ cc -std=c11 -shared -fPIC /tmp/halo-8_6pg63j/probe.c -o /tmp/halo-8_6pg63j/probe.so
+$ python -c 'import ctypes, sys; assert ctypes.CDLL(sys.argv[1]).halo_probe() == 42' /tmp/halo-8_6pg63j/probe.so
+$ ruff check .
+All checks passed!
+$ ruff format --check .
+2556 files already formatted
+$ python -m pytest -p no:cacheprovider -m cpu tests/cpu/conventions/test_import_layering.py tests/cpu/conventions/test_module_docstring_length.py tests/cpu/conventions/test_test_conventions.py tests/cpu/data/test_native_bpe_parity.py tests/cpu/data/test_sequence_packing_equivalence.py tests/cpu/data/test_local_data_file_sources.py tests/cpu/data/test_collator_fast_paths.py tests/cpu/data/test_preprocess_terminator_resolution.py tests/cpu/data/test_prepare_dataset_publish.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.0.3, pluggy-1.6.0
+rootdir: /tmp/halo-8_6pg63j/head
+configfile: pyproject.toml
+plugins: anyio-4.15.1, typeguard-4.5.1, hypothesis-6.130.8, xdist-3.8.0, platformdirs-4.13.5, rerunfailures-16.1, flakefinder-1.1.0, shard-0.1.2
+collected 193 items
+Running 193 items in this shard
+
+tests/cpu/conventions/test_import_layering.py .uuuuuuuuuuuuuuuuuuuuuuuuu [  1%]
+uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu [  1%]
+uuuuuuuuuuuuuuuuuuuuuu..uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu [  2%]
+uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu.....uuuuuuuuuuuuuuuuuuuuuuuuuuuu [  4%]
+uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu [  4%]
+uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu [  4%]
+uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu [  4%]
+uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu [  4%]
+uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu [  4%]
+uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu [  4%]
+uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu [  4%]
+uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu [  4%]
+uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu [  4%]
+uuuuuuuuuuuuuuu........                                                  [  8%]
+tests/cpu/conventions/test_module_docstring_length.py ..                 [  9%]
+tests/cpu/conventions/test_test_conventions.py ........uuuuuu.uu.uuuuuu. [ 15%]
+uuu...uuuuuu.uuuuu.                                                      [ 17%]
+tests/cpu/data/test_native_bpe_parity.py ..........................      [ 31%]
+tests/cpu/data/test_sequence_packing_equivalence.py ...................  [ 40%]
+tests/cpu/data/test_local_data_file_sources.py .......                   [ 44%]
+tests/cpu/data/test_collator_fast_paths.py ............................. [ 59%]
+............................................                             [ 82%]
+tests/cpu/data/test_preprocess_terminator_resolution.py ss.sssssssss     [ 88%]
+tests/cpu/data/test_prepare_dataset_publish.py ......................    [100%]
+
+=============================== warnings summary ===============================
+../../../usr/local/lib/python3.12/dist-packages/torchao/dtypes/uintx/__init__.py:1
+  /usr/local/lib/python3.12/dist-packages/torchao/dtypes/uintx/__init__.py:1: DeprecationWarning: Importing from torchao.dtypes.uintx.dyn_int8_act_int4_wei_cpu_layout is deprecated. Please use 'from torchao.prototype.dtypes import Int8DynamicActInt4WeightCPULayout' instead. This import path will be removed in a future release of torchao. See https://github.com/pytorch/ao/issues/2752 for more details.
+    from .dyn_int8_act_int4_wei_cpu_layout import (
+
+../../../usr/local/lib/python3.12/dist-packages/torchao/dtypes/uintx/__init__.py:22
+  /usr/local/lib/python3.12/dist-packages/torchao/dtypes/uintx/__init__.py:22: DeprecationWarning: Importing from torchao.dtypes.uintx.uintx_layout is deprecated. Please use 'from torchao.prototype.dtypes import UintxLayout, UintxTensor' instead. This import path will be removed in a future release of torchao. See https://github.com/pytorch/ao/issues/2752 for more details.
+    from .uintx_layout import (
+
+../../../usr/local/lib/python3.12/dist-packages/torchao/dtypes/__init__.py:23
+  /usr/local/lib/python3.12/dist-packages/torchao/dtypes/__init__.py:23: DeprecationWarning: Importing BlockSparseLayout from torchao.dtypes is deprecated. Please use 'from torchao.prototype.dtypes import BlockSparseLayout' instead. This import path will be removed in a future torchao release. Please check issue: https://github.com/pytorch/ao/issues/2752 for more details. 
+    from .uintx.block_sparse_layout import BlockSparseLayout
+
+../../../usr/local/lib/python3.12/dist-packages/torch/jit/_script.py:365: 14 warnings
+  /usr/local/lib/python3.12/dist-packages/torch/jit/_script.py:365: DeprecationWarning: `torch.jit.script_method` is deprecated. Please switch to `torch.compile` or `torch.export`.
+    warnings.warn(
+
+../../../usr/local/lib/python3.12/dist-packages/fla/utils/hardware.py:62
+  /usr/local/lib/python3.12/dist-packages/fla/utils/hardware.py:62: UserWarning: Triton is not supported on current platform, roll back to CPU.
+    _cpu_device_warning()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+SKIPPED [5] tests/common/tokenizers.py:47: tokenizer Qwen/Qwen3-0.6B is not in the local HF cache
+SKIPPED [1] tests/common/tokenizers.py:47: config Qwen/Qwen3-0.6B is not in the local HF cache
+SKIPPED [2] tests/common/tokenizers.py:47: tokenizer openai/gpt-oss-20b is not in the local HF cache
+SKIPPED [2] tests/common/tokenizers.py:47: tokenizer zai-org/GLM-4.7-Flash is not in the local HF cache
+SKIPPED [1] tests/common/tokenizers.py:47: tokenizer google/gemma-4-26B-A4B-it is not in the local HF cache
+= 182 passed, 11 skipped, 18 warnings, 925 subtests passed in 98.38s (0:01:38) =
