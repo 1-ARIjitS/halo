@@ -11,7 +11,7 @@ update this file in the same commit as the manifest, and state no number here th
 - Reference row (optimization tracks): `qwen3-4b-data-processing-cpu16`
 - Best-use tracks: Modal
 - Team lead: @1-ARIjitS
-- Intended public submission branch: `work`
+- Branch of the public fork that holds the final code: `work`
 
 ## What changed and why
 
@@ -37,7 +37,7 @@ same packed-data digest.
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+Nothing.
 
 ## Limits
 
