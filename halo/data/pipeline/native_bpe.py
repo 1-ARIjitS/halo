@@ -49,6 +49,8 @@ _FLAG_SP_PREPEND_NO_LEAD = 1 << 5
 _FLAG_SP_SPLIT = 1 << 6
 _FLAG_SP_DIGITS = 1 << 7
 _FLAG_SP_REPLACE_SPACE = 1 << 8
+_FLAG_WHOLE_PIECE_VOCAB = 1 << 9
+_FLAG_SP_UNSPLIT = 1 << 10
 
 # Diverse edge-case probes verified against HF fast tokenizer before enabling native C11 encoding.
 _SELF_CHECK_PROBES = (
@@ -108,6 +110,8 @@ _BPE_C_SOURCE = r"""
 #define FLAG_SP_SPLIT           (1U << 6)
 #define FLAG_SP_DIGITS          (1U << 7)
 #define FLAG_SP_REPLACE_SPACE   (1U << 8)
+#define FLAG_WHOLE_PIECE_VOCAB  (1U << 9)
+#define FLAG_SP_UNSPLIT         (1U << 10)
 
 /* BMP low-nibble categories:
    0 = other (non-L, non-N, non-M, non-WS)
@@ -234,6 +238,8 @@ typedef struct {
     int32_t   *next;
     uint32_t  *pair_rank;
     uint32_t  *pair_merged;
+    uint64_t  *merge_heap;
+    uint32_t   merge_heap_cap;
     uint32_t   scratch_cap;
     uint8_t   *norm_buf;
     uint32_t   norm_cap;
@@ -265,6 +271,7 @@ static void ts_free(ThreadState *ts) {
     free(ts->next);
     free(ts->pair_rank);
     free(ts->pair_merged);
+    free(ts->merge_heap);
     free(ts->norm_buf);
 }
 
@@ -319,81 +326,94 @@ static inline int iv_ensure(IntVec *v, size_t extra) {
     return 0;
 }
 
-static uint32_t run_bpe_merges(const BpeModel *m, ThreadState *ts, uint32_t n) {
+static void push_merge(uint64_t *heap, uint32_t *count, uint64_t key) {
+    uint32_t i = (*count)++;
+    while (i) {
+        uint32_t parent = (i - 1) / 2;
+        if (heap[parent] <= key) break;
+        heap[i] = heap[parent];
+        i = parent;
+    }
+    heap[i] = key;
+}
+
+static uint64_t pop_merge(uint64_t *heap, uint32_t *count) {
+    uint64_t first = heap[0], last = heap[--*count];
+    uint32_t i = 0;
+    while (i < *count / 2) {
+        uint32_t child = 2 * i + 1;
+        if (child + 1 < *count && heap[child + 1] < heap[child]) child++;
+        if (last <= heap[child]) break;
+        heap[i] = heap[child];
+        i = child;
+    }
+    if (*count) heap[i] = last;
+    return first;
+}
+
+static void refresh_merge(const BpeModel *m, ThreadState *ts, int32_t left, uint32_t *queued) {
+    if (left < 0) return;
+    int32_t right = ts->next[left];
+    uint32_t rank, id;
+    if (right < 0 || !find_merge(m, (uint32_t)ts->sym_ids[left], (uint32_t)ts->sym_ids[right], &rank, &id)) {
+        ts->pair_rank[left] = UINT32_MAX;
+        return;
+    }
+    ts->pair_rank[left] = rank;
+    ts->pair_merged[left] = id;
+    if (queued) push_merge(ts->merge_heap, queued, ((uint64_t)rank << 32) | (uint32_t)left);
+}
+
+static int32_t run_bpe_merges(const BpeModel *m, ThreadState *ts, uint32_t n) {
     if (n <= 1) return n;
     int32_t  *ids = ts->sym_ids;
     int32_t  *prev = ts->prev;
     int32_t  *next = ts->next;
     uint32_t *prank = ts->pair_rank;
     uint32_t *pmerged = ts->pair_merged;
+    /* Direct scans avoid heap traffic on short pieces. Each long-piece merge adds at most two entries. */
+    int use_heap = n > 24;
+    uint32_t queued = 0;
+    if (use_heap && ts->merge_heap_cap < 3 * n) {
+        uint64_t *heap = (uint64_t *)realloc(ts->merge_heap, (size_t)(3 * n) * sizeof(uint64_t));
+        if (!heap) return -1;
+        ts->merge_heap = heap;
+        ts->merge_heap_cap = 3 * n;
+    }
 
     for (uint32_t i = 0; i < n; i++) {
         prev[i] = (int32_t)i - 1;
         next[i] = (i + 1 < n) ? (int32_t)(i + 1) : -1;
     }
-    for (uint32_t i = 0; i + 1 < n; i++) {
-        uint32_t r, mg;
-        if (find_merge(m, (uint32_t)ids[i], (uint32_t)ids[i + 1], &r, &mg)) {
-            prank[i] = r;
-            pmerged[i] = mg;
-        } else {
-            prank[i] = UINT32_MAX;
-        }
-    }
-    prank[n - 1] = UINT32_MAX;
+    for (uint32_t i = 0; i < n; i++) refresh_merge(m, ts, (int32_t)i, use_heap ? &queued : NULL);
 
     for (;;) {
         uint32_t best_rank = UINT32_MAX;
         int32_t  best_pos = -1;
-        for (int32_t i = 0; i != -1; i = next[i]) {
-            uint32_t r = prank[i];
-            if (r < best_rank) {
-                best_rank = r;
-                best_pos = i;
+        if (use_heap) {
+            while (queued) {
+                uint64_t entry = pop_merge(ts->merge_heap, &queued);
+                uint32_t pos = (uint32_t)entry;
+                if (prank[pos] == (uint32_t)(entry >> 32)) { best_pos = (int32_t)pos; break; }
+            }
+        } else {
+            for (int32_t i = 0; i != -1; i = next[i]) {
+                uint32_t r = prank[i];
+                if (r < best_rank) {
+                    best_rank = r;
+                    best_pos = i;
+                }
             }
         }
         if (best_pos == -1) break;
-
-        uint32_t ta = (uint32_t)ids[best_pos];
-        uint32_t tb = (uint32_t)ids[next[best_pos]];
-        uint32_t best_merged = pmerged[best_pos];
-
-        int32_t cur = best_pos;
-        while (cur != -1) {
-            int32_t nxt = next[cur];
-            if (nxt != -1 && (uint32_t)ids[cur] == ta && (uint32_t)ids[nxt] == tb) {
-                ids[cur] = (int32_t)best_merged;
-                int32_t nn = next[nxt];
-                next[cur] = nn;
-                if (nn != -1) prev[nn] = cur;
-
-                if (nn != -1) {
-                    uint32_t r, mg;
-                    if (find_merge(m, (uint32_t)ids[cur], (uint32_t)ids[nn], &r, &mg)) {
-                        prank[cur] = r;
-                        pmerged[cur] = mg;
-                    } else {
-                        prank[cur] = UINT32_MAX;
-                    }
-                } else {
-                    prank[cur] = UINT32_MAX;
-                }
-
-                int32_t pp = prev[cur];
-                if (pp != -1) {
-                    uint32_t r, mg;
-                    if (find_merge(m, (uint32_t)ids[pp], (uint32_t)ids[cur], &r, &mg)) {
-                        prank[pp] = r;
-                        pmerged[pp] = mg;
-                    } else {
-                        prank[pp] = UINT32_MAX;
-                    }
-                }
-                cur = nn;
-            } else {
-                cur = nxt;
-            }
-        }
+        int32_t right = next[best_pos];
+        int32_t after = next[right];
+        ids[best_pos] = (int32_t)pmerged[best_pos];
+        next[best_pos] = after;
+        prank[right] = UINT32_MAX;
+        if (after != -1) prev[after] = best_pos;
+        refresh_merge(m, ts, best_pos, use_heap ? &queued : NULL);
+        refresh_merge(m, ts, prev[best_pos], use_heap ? &queued : NULL);
     }
 
     uint32_t out_n = 0;
@@ -442,6 +462,15 @@ static inline int cp_cat(const BpeModel *m, uint32_t cp) {
 
 static int encode_piece(const BpeModel *m, ThreadState *ts, const uint8_t *p, uint32_t len, IntVec *out) {
     if (len == 0) return 0;
+    if (len > UINT32_MAX / 8) return -2;
+    if (m->flags & FLAG_WHOLE_PIECE_VOCAB) {
+        int32_t id = find_sym(m, p, len);
+        if (id >= 0) {
+            if (iv_ensure(out, 1) != 0) return -1;
+            out->data[out->len++] = id;
+            return 0;
+        }
+    }
     uint64_t h = 0;
     uint32_t slot_idx = 0;
     if (len <= MAX_CACHE_WORD_LEN) {
@@ -466,7 +495,7 @@ static int encode_piece(const BpeModel *m, ThreadState *ts, const uint8_t *p, ui
         }
         n_syms = len;
     } else {
-        if (ts_ensure_scratch(ts, len * 4) != 0) return -1;
+        if (ts_ensure_scratch(ts, len) != 0) return -1;
         uint32_t pos = 0;
         while (pos < len) {
             uint8_t b0 = p[pos];
@@ -503,7 +532,8 @@ static int encode_piece(const BpeModel *m, ThreadState *ts, const uint8_t *p, ui
         }
     }
 
-    uint32_t out_n = run_bpe_merges(m, ts, n_syms);
+    int32_t out_n = run_bpe_merges(m, ts, n_syms);
+    if (out_n < 0) return -1;
     if (iv_ensure(out, out_n) != 0) return -1;
     memcpy(out->data + out->len, ts->sym_ids, out_n * sizeof(int32_t));
     out->len += out_n;
@@ -954,7 +984,8 @@ static int encode_seg_metaspace(const BpeModel *m, ThreadState *ts, const uint8_
                 if (b == ' ') sp_cnt++;
                 j++;
             } else {
-                if (b == 0xE2 && j + 2 < len && s[j + 1] == 0x96 && s[j + 2] == 0x81) return 1;
+                if (!(m->flags & FLAG_SP_UNSPLIT) && b == 0xE2 && j + 2 < len &&
+                    s[j + 1] == 0x96 && s[j + 2] == 0x81) return 1;
                 uint32_t cp;
                 uint32_t cl = utf8_decode(s, len, j, &cp);
                 if (check_nfc && cp_cat(m, cp) < 0) return 1;
@@ -1131,7 +1162,7 @@ static void *worker_fn(void *arg) {
         int64_t s0 = j->str_offsets[r];
         int64_t s1 = j->str_offsets[r + 1];
         if (s1 <= s0) { j->row_lens[local] = 0; continue; }
-        if (s1 - s0 > (int64_t)UINT32_MAX) { j->row_lens[local] = -1; continue; }
+        if (s1 - s0 > (int64_t)(UINT32_MAX / 8)) { j->row_lens[local] = -1; continue; }
 
         size_t before = j->ids.len;
         int rc = encode_document(j->model, &ts, j->str_data + s0, (uint32_t)(s1 - s0), &j->ids);
@@ -2056,6 +2087,17 @@ def _parse_pretokenizer(pretok: dict[str, Any] | None, norm_flags: int, norm_rep
     if pretok is None:
         return (_MODE_METASPACE, norm_flags) if norm_replace else None
     items = pretok.get("pretokenizers", []) if pretok.get("type") == "Sequence" else [pretok]
+    if (
+        norm_replace
+        and norm_flags == _FLAG_SP_REPLACE_SPACE
+        and len(items) == 1
+        and items[0].get("type") == "Split"
+        and items[0].get("pattern", {}).get("String") == " "
+        and items[0].get("behavior") == "MergedWithPrevious"
+        and not items[0].get("invert", False)
+    ):
+        # This delimiter is absent after normalization. Splitting on its replacement would change the merges.
+        return _MODE_METASPACE, norm_flags | _FLAG_SP_UNSPLIT
     if len(items) == 1 and items[0].get("type") == "ByteLevel":
         if items[0].get("add_prefix_space", False) or norm_replace:
             return None
@@ -2137,7 +2179,6 @@ def _compile_model(tokenizer: Any) -> _CompiledBpeModel | None:
         or mc.get("continuing_subword_prefix") not in (None, "")
         or mc.get("end_of_word_suffix") not in (None, "")
         or mc.get("dropout") not in (None, 0, 0.0)
-        or mc.get("ignore_merges")
     ):
         _model_cache[cache_key] = None
         return None
@@ -2151,6 +2192,14 @@ def _compile_model(tokenizer: Any) -> _CompiledBpeModel | None:
         _model_cache[cache_key] = None
         return None
     mode, flags = parsed
+    if mc.get("ignore_merges"):
+        if mode == _MODE_METASPACE:
+            _model_cache[cache_key] = None
+            return None
+        flags |= _FLAG_WHOLE_PIECE_VOCAB
+    if flags & _FLAG_SP_UNSPLIT and any(token.get("normalized", False) for token in state.get("added_tokens", ())):
+        _model_cache[cache_key] = None
+        return None
 
     lib = load_native_library()
     if lib is None:
@@ -2188,15 +2237,41 @@ def _compile_model(tokenizer: Any) -> _CompiledBpeModel | None:
     sym_ids: list[int] = []
 
     if mode != _MODE_METASPACE:
-        for b, ch in _bytelevel_unicode_map().items():
+        alphabet = _bytelevel_unicode_map()
+        for b, ch in alphabet.items():
             vid = vocab.get(ch)
             if vid is not None:
                 byte_to_id[b] = vid
+        if flags & _FLAG_WHOLE_PIECE_VOCAB:
+            if (byte_to_id < 0).any():
+                _model_cache[cache_key] = None
+                return None
+            byte_values = {ch: b for b, ch in alphabet.items()}
+            offset = 0
+            for token, vid in vocab.items():
+                try:
+                    bs = bytes(byte_values[char] for char in token)
+                except KeyError:
+                    continue
+                if not bs:
+                    continue
+                if len(bs) > 65535:
+                    _model_cache[cache_key] = None
+                    return None
+                sym_chunks.append(bs)
+                sym_offs.append(offset)
+                sym_lens.append(len(bs))
+                sym_ids.append(vid)
+                offset += len(bs)
     else:
-        for b in range(256):
-            vid = vocab.get(f"<0x{b:02X}>")
-            if vid is not None:
-                byte_fallback[b] = vid
+        if mc.get("byte_fallback"):
+            for b in range(256):
+                vid = vocab.get(f"<0x{b:02X}>")
+                if vid is not None:
+                    byte_fallback[b] = vid
+        if mc.get("fuse_unk") and (byte_fallback < 0).any():
+            _model_cache[cache_key] = None
+            return None
         aoff = 0
         for s, vid in vocab.items():
             if len(s) == 1:
