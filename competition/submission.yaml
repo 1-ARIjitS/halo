@@ -131,7 +131,7 @@ finetune:
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
   used: "Modal ran 16 official comparisons, each on one H100 host with 16 pinned CPUs. It also ran the cold reproduction, correctness tests, and diagnostic probes, and preserved raw evidence in a Volume."
-  url: ""           # where to look at what you built, for example a demo
+  url: "https://huggingface.co/spaces/1-ARIjitS/halo-preprocessing"
   video: ""
 
 # ------------------------------------------------------------------------------------------------------------
@@ -160,7 +160,7 @@ final_review: false
 #      for example trajectories.tar.gz.
 trajectories: []
 builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
-writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
+writeup: "https://huggingface.co/spaces/1-ARIjitS/halo-preprocessing"
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
