@@ -100,6 +100,7 @@ it, not the factory; see [Tree Packing](../optimization/tree-packing.md).
 Flash Attention varlen kwargs. Its output keys are `input_ids`, `labels`, `position_ids` (reset per sequence),
 `cu_seq_lens_q`/`cu_seq_lens_k` and `max_length_q`/`max_length_k`. The first token of every sub-sequence is
 label-masked, because the causal shift cannot predict it from the previous document.
+Supplied labels must align one-to-one with the input IDs of each document.
 
 `DataCollatorWithFlatteningAndCompletionMask` adds completion masking to padding-free rows.
 

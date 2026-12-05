@@ -36,6 +36,110 @@ from halo.models.segment_markers import (
 # Every position-0 reset is a varlen segment the FA4 backward pays for; a ramped pad tail bounds their count.
 PAD_TAIL_SEGMENT_CHUNK = 256
 
+_FAST_PACKED_KEYS = frozenset({"input_ids", "labels", "seq_lengths"})
+
+
+def _concat_int64_segments(segments: list[tuple[Any, int]]) -> torch.Tensor:
+    """Concatenate list or 1D-tensor slices into one ``[1, total]`` int64 tensor without intermediate padding."""
+    if all(isinstance(seq, torch.Tensor) for seq, _ in segments):
+        return torch.cat([seq[:n].to(dtype=torch.int64) for seq, n in segments]).unsqueeze(0)
+    flat: list[int] = []
+    for seq, n in segments:
+        if hasattr(seq, "tolist"):
+            flat.extend(seq[:n].tolist())
+        elif len(seq) == n:
+            flat.extend(seq)
+        else:
+            flat.extend(seq[:n])
+    return torch.tensor([flat], dtype=torch.int64)
+
+
+def _is_flat_integer_row(value: Any, length: int) -> bool:
+    if isinstance(value, torch.Tensor):
+        return value.shape == (length,) and value.device.type == "cpu" and value.dtype in (torch.int32, torch.int64)
+    return isinstance(value, list) and len(value) == length and all(type(token) is int for token in value)
+
+
+def _fast_collate_packed_flattened(
+    examples: list[Any],
+    tokenizer: PreTrainedTokenizerBase,
+    *,
+    return_seq_idx: bool,
+    emit_varlen_always: bool,
+    emit_varlen_on_flash_restart: bool,
+) -> dict[str, Any] | None:
+    """Flatten complete, unmasked packed rows; defer other inputs to the regular padding and validation path."""
+    pad_token_id = tokenizer.pad_token_id
+    if not examples or pad_token_id is None:
+        return None
+    has_labels: bool | None = None
+    id_segments: list[tuple[Any, int]] = []
+    label_segments: list[tuple[Any, int]] = []
+    all_doc_lens: list[int] = []
+
+    for ex in examples:
+        if not isinstance(ex, dict) or not _FAST_PACKED_KEYS.issuperset(ex):
+            return None
+        seq_lengths = ex.get("seq_lengths")
+        input_ids = ex.get("input_ids")
+        if not isinstance(seq_lengths, list) or not seq_lengths:
+            return None
+        row_len = 0
+        for length in seq_lengths:
+            if not isinstance(length, int) or length <= 0:
+                return None
+            row_len += length
+        if not _is_flat_integer_row(input_ids, row_len):
+            return None
+        ex_has_labels = "labels" in ex
+        if has_labels is None:
+            has_labels = ex_has_labels
+        elif has_labels != ex_has_labels:
+            return None
+        if ex_has_labels:
+            labels = ex["labels"]
+            if not _is_flat_integer_row(labels, row_len):
+                return None
+            label_segments.append((labels, row_len))
+        id_segments.append((input_ids, row_len))
+        all_doc_lens.extend(seq_lengths)
+
+    doc_lens = torch.tensor(all_doc_lens, dtype=torch.int64)
+    total = int(doc_lens.sum().item())
+    if total == 0:
+        return None
+
+    cu = torch.zeros(len(all_doc_lens) + 1, dtype=torch.int64)
+    torch.cumsum(doc_lens, dim=0, out=cu[1:])
+    doc_starts = cu[:-1]
+
+    input_ids_t = _concat_int64_segments(id_segments)
+    if has_labels:
+        labels_t = _concat_int64_segments(label_segments)
+    else:
+        labels_t = input_ids_t.clone()
+        # The padded route restores EOS where its generated attention mask marks a real token.
+        if pad_token_id != tokenizer.eos_token_id or "attention_mask" not in tokenizer.model_input_names:
+            labels_t[labels_t == pad_token_id] = LABEL_IGNORE_INDEX
+    labels_t[0, doc_starts] = LABEL_IGNORE_INDEX
+
+    position_ids_t = (
+        torch.arange(total, dtype=torch.int64) - torch.repeat_interleave(doc_starts, doc_lens)
+    ).unsqueeze(0)
+    batch: dict[str, Any] = {"input_ids": input_ids_t, "labels": labels_t, "position_ids": position_ids_t}
+
+    if return_seq_idx:
+        batch["seq_idx"] = torch.repeat_interleave(
+            torch.arange(len(all_doc_lens), dtype=torch.int32), doc_lens
+        ).unsqueeze(0)
+    varlen = emit_varlen_always or (emit_varlen_on_flash_restart and len(all_doc_lens) > 1)
+    if varlen:
+        cu32 = cu.to(torch.int32)
+        max_len = int(doc_lens.max().item())
+        batch["cu_seq_lens_q"] = batch["cu_seq_lens_k"] = cu32
+        batch["max_length_q"] = batch["max_length_k"] = max_len
+    return batch
+
 
 def pad_tail_positions(n: int, dtype: torch.dtype = torch.long) -> torch.Tensor:
     return torch.arange(n, dtype=dtype) % PAD_TAIL_SEGMENT_CHUNK
@@ -133,6 +237,19 @@ class DataCollatorWithPacking(DataCollatorForLanguageModeling):
                 "or ignore this if cross-document attention is intended.",
                 stacklevel=2,
             )
+
+        if has_packing and self.flatten_to_single_row and type(self) is DataCollatorWithPacking:
+            fast_batch = _fast_collate_packed_flattened(
+                examples,
+                self.tokenizer,
+                return_seq_idx=self.return_seq_idx,
+                emit_varlen_always=self.emit_varlen_always,
+                emit_varlen_on_flash_restart=self.emit_varlen_on_flash_restart,
+            )
+            if fast_batch is not None:
+                if self.emit_varlen_one_document:
+                    fast_batch.update(single_row_varlen_kwargs(fast_batch))
+                return fast_batch
 
         # Popped before the parent tensorizes, one entry per example so the zip below stays row-aligned.
         seq_lengths_list = []
@@ -285,6 +402,42 @@ class DataCollatorWithFlattening(DefaultDataCollator):
 
     def __call__(self, features: list[dict[str, Any]]) -> dict[str, Any]:
         is_labels_provided = "labels" in features[0]
+
+        if type(self) is DataCollatorWithFlattening and features and all(len(s["input_ids"]) > 0 for s in features):
+            lengths = [len(s["input_ids"]) for s in features]
+            if is_labels_provided and any(len(s["labels"]) != n for s, n in zip(features, lengths, strict=True)):
+                raise ValueError("Flattening requires one label per input token in each row")
+            doc_lens = torch.tensor(lengths, dtype=torch.int64)
+            total = int(doc_lens.sum().item())
+            cu = torch.zeros(len(lengths) + 1, dtype=torch.int64)
+            torch.cumsum(doc_lens, dim=0, out=cu[1:])
+            doc_starts = cu[:-1]
+
+            input_ids = _concat_int64_segments([(s["input_ids"], n) for s, n in zip(features, lengths, strict=True)])
+            if is_labels_provided:
+                labels = _concat_int64_segments([(s["labels"], n) for s, n in zip(features, lengths, strict=True)])
+            else:
+                labels = input_ids.clone()
+            labels[0, doc_starts] = LABEL_IGNORE_INDEX
+            position_ids = (
+                torch.arange(total, dtype=torch.int64) - torch.repeat_interleave(doc_starts, doc_lens)
+            ).unsqueeze(0)
+            cu32 = cu.to(torch.int32)
+            max_len = int(doc_lens.max().item())
+            batch: dict[str, Any] = {
+                "input_ids": input_ids,
+                "labels": labels,
+                "position_ids": position_ids,
+                "cu_seq_lens_q": cu32,
+                "cu_seq_lens_k": cu32,
+                "max_length_q": max_len,
+                "max_length_k": max_len,
+            }
+            if self.return_seq_idx:
+                batch["seq_idx"] = torch.repeat_interleave(
+                    torch.arange(len(lengths), dtype=torch.int32), doc_lens
+                ).unsqueeze(0)
+            return batch
 
         batch = {"input_ids": [], "labels": [], "position_ids": []}
 

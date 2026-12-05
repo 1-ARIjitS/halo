@@ -18,6 +18,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 from datasets import Dataset, DatasetDict, load_from_disk
 from datasets import fingerprint as hf_fingerprint
+from datasets.table import InMemoryTable
 from multiprocess.reduction import ForkingPickler
 from trl.data_utils import _pack_bfd, _pack_wrapped
 
@@ -35,6 +36,7 @@ from halo.data.pipeline.map_column_types import (
     merge_retyped_columns,
 )
 from halo.data.pipeline.rejected_rows import dataset_total_size, is_valid_example, report_rejected_rows
+from halo.data.pipeline.sequence_packing import pack_bfd_arrow_native
 from halo.data.sources.dataset_cache import publish_cached_download
 from halo.env import env_int
 from halo.hardware import available_cpu_count
@@ -391,6 +393,25 @@ def coordinated_dataset_operation(
     return result
 
 
+def is_scratch_dataset_maps() -> bool:
+    """Whether execution is inside :func:`scratch_dataset_maps` (single-process ephemeral maps, no cross-rank reuse)."""
+    return _scratch_cache_dir is not None
+
+
+def write_arrow_cache_file(table: pa.Table, cache_path: str) -> Dataset:
+    """Atomically write ``table`` as an Arrow IPC stream at ``cache_path`` and load it back memory-mapped."""
+    tmp_path = f"{cache_path}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+    try:
+        with pa.OSFile(tmp_path, "wb") as sink, pa.ipc.new_stream(sink, table.schema) as writer:
+            writer.write_table(table)
+        os.replace(tmp_path, cache_path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_path)
+        raise
+    return Dataset.from_file(cache_path)
+
+
 @contextlib.contextmanager
 def scratch_dataset_maps(staging_dir: str):
     """Every map inside the block writes under ``staging_dir``, removed on exit, including maps that would otherwise
@@ -510,17 +531,35 @@ def coordinated_pack(
     cache_strategy = "wrapped_documents" if strategy == "wrapped" else strategy
     cache_file_name = packed_cache_file_name(documents, cache_strategy, seq_length, split)
     # Workers split the map's input contiguously at any boundary, so its rows are the batches, never the documents.
-    batch_starts = Dataset.from_dict({"batch_start": list(range(0, len(dataset), _PACK_BATCH_ROWS))})
-    num_proc = max(1, min(num_proc, len(batch_starts)))  # no idle worker, and no datasets warning about one
-    pack = functools.partial(
-        _pack_batches, rows=documents.with_format("arrow"), seq_length=seq_length, strategy=strategy
-    )
-    if _maps_in_workers(num_proc):
-        pack = _PickledOnceCallable(pack, None, cache_file_name)
+    n_batches = (len(dataset) + _PACK_BATCH_ROWS - 1) // _PACK_BATCH_ROWS
+    num_proc = max(1, min(num_proc, n_batches))  # no idle worker, and no datasets warning about one
 
     def pack_rows(**operation_kwargs) -> Dataset:
         if not len(dataset):  # inside the work, so a rank's empty shard raises on every rank
             raise ValueError(f"Cannot pack the {split} split: it has no rows.")
+        if strategy in ("bfd", "bfd_split"):
+            cache_path = operation_kwargs["cache_file_name"]
+            if not is_scratch_dataset_maps() and os.path.exists(cache_path):
+                return Dataset.from_file(cache_path)
+            source_table = documents.data.table if documents._indices is None else documents.with_format("arrow")[:]
+            threads = operation_kwargs["num_proc"] or 1
+            packed_table = pack_bfd_arrow_native(
+                source_table,
+                seq_length,
+                batch_rows=_PACK_BATCH_ROWS,
+                split_overflow=(strategy == "bfd_split"),
+                num_threads=threads,
+            )
+            if packed_table is not None:
+                if is_scratch_dataset_maps():
+                    return Dataset(InMemoryTable(packed_table))
+                return write_arrow_cache_file(packed_table, cache_path)
+        batch_starts = Dataset.from_dict({"batch_start": list(range(0, len(dataset), _PACK_BATCH_ROWS))})
+        pack = functools.partial(
+            _pack_batches, rows=documents.with_format("arrow"), seq_length=seq_length, strategy=strategy
+        )
+        if _maps_in_workers(num_proc):
+            pack = _PickledOnceCallable(pack, None, cache_file_name)
         return batch_starts.with_format("arrow").map(
             pack, batched=True, batch_size=1, remove_columns=["batch_start"], desc=operation_name, **operation_kwargs
         )

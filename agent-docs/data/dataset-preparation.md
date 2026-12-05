@@ -77,6 +77,14 @@ Over-length rows are dropped in `chat` and `--is_vlm` mode. `--mode text` instea
 truncates each document to `--max_length` (reserving the last slot for the appended EOS), unless
 `--pack_sequences` is set.
 
+Contiguous raw-text splits with a supported fast BPE tokenizer can use the native encoder. Unsupported tokenizer
+settings and indexed splits use the regular tokenizer map. The native encoder checks token IDs against the Hugging Face
+tokenizer before use. Parquet input keeps the memory-mapped Arrow cache so tokenizer workers need not copy the input table.
+
+Native `bfd` and `bfd_split` packing process the same 1,000-row groups as TRL. Inputs outside the native packer's
+supported Arrow list layouts use the TRL packer. Workers write independent output shards concurrently; the shard
+index retains the input order.
+
 If dropping empties a split the script raises and names the usual cause: a wrong
 `--conversation_field`, or an `--assistant_message_template` that does not match the rendered
 assistant turn. The same two causes are caught again after the label bake, where a probe of the first

@@ -2,6 +2,7 @@
 
 import logging
 import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from typing import Any
 
@@ -14,6 +15,7 @@ from halo.data.preprocessed.shard_index import SHARD_INDEX_FILE, ShardIndex, Sha
 from halo.data.preprocessed.tokenization import resolve_label_eos_token_ids, tokenize_dataset, tokenize_vlm_dataset
 from halo.data.sources.paths import METADATA_FILE, eval_split_name
 from halo.data.vlm_detection import carried_image_columns
+from halo.hardware import available_cpu_count
 from halo.model_loading.tokenizer_setup import resolve_tokenizer
 
 logger = logging.getLogger(__name__)
@@ -38,30 +40,32 @@ def shard_dataset(
 
     logger.info(f"Sharding {split_name} into {num_shards} shards...")
 
+    tasks: list[tuple[int, int, int]] = []
     for shard_id in range(num_shards):
         shard_size = base_shard_size + (1 if shard_id < remainder else 0)
         end_idx = start_idx + shard_size
-
-        if shard_size == 0:
-            continue
-
-        shard_folder = os.path.join(shard_dir, f"shard_{shard_id:04d}")
-        dataset.select(range(start_idx, end_idx)).save_to_disk(shard_folder)
-        byte_size = sum(os.path.getsize(os.path.join(shard_folder, f)) for f in os.listdir(shard_folder))
-
-        shards.append(
-            ShardInfo(
-                id=shard_id,
-                path=f"{split_name}/shard_{shard_id:04d}",
-                num_examples=shard_size,
-                byte_size=byte_size,
-            )
-        )
-
+        if shard_size > 0:
+            tasks.append((shard_id, start_idx, end_idx))
         start_idx = end_idx
 
-        if (shard_id + 1) % 10 == 0:
-            logger.info(f"  Created {shard_id + 1}/{num_shards} shards")
+    def _write_shard(task: tuple[int, int, int]) -> ShardInfo:
+        shard_id, s0, s1 = task
+        shard_folder = os.path.join(shard_dir, f"shard_{shard_id:04d}")
+        dataset.select(range(s0, s1)).save_to_disk(shard_folder)
+        byte_size = sum(os.path.getsize(os.path.join(shard_folder, f)) for f in os.listdir(shard_folder))
+        return ShardInfo(
+            id=shard_id,
+            path=f"{split_name}/shard_{shard_id:04d}",
+            num_examples=s1 - s0,
+            byte_size=byte_size,
+        )
+
+    workers = min(len(tasks), max(1, available_cpu_count()), 8)
+    if workers > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            shards = list(pool.map(_write_shard, tasks))
+    else:
+        shards = [_write_shard(task) for task in tasks]
 
     logger.info(f"Created {len(shards)} shards for {split_name}")
 

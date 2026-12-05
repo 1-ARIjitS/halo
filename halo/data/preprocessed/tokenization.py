@@ -2,6 +2,7 @@
 
 import functools
 import logging
+import os
 from collections.abc import Callable
 from typing import Any
 
@@ -16,12 +17,23 @@ from halo.data.completion_spans import (
     PACKED_SPAN_POLICY,
     PADDED_SPAN_POLICY,
     SpanBounds,
+    build_span_labels,
     build_training_labels,
-    mask_batch_to_completion_spans,
     resolve_span_bounds,
+    resolve_spans_or_warn,
 )
 from halo.data.conversation import TEMPLATE_COLUMN_KNOBS, reject_unsupported_media_parts, resolve_json_value
-from halo.data.pipeline.coordinated_map import coordinated_filter, coordinated_map, resolve_map_num_proc
+from halo.data.pipeline.coordinated_map import (
+    coordinated_filter,
+    coordinated_map,
+    ensure_cache_dir,
+    is_scratch_dataset_maps,
+    resolve_map_num_proc,
+    run_load_rank_first,
+    write_arrow_cache_file,
+)
+from halo.data.pipeline.map_cache_key import function_cache_id, map_cache_file_name, stamp_cache_key
+from halo.data.pipeline.native_bpe import BPE_SOURCE_ID, tokenize_text_dataset_native
 from halo.data.pipeline.rejected_rows import is_valid_example, report_rejected_rows
 from halo.data.pipeline.text_rows import build_chat_row_processor, build_text_row_processor, text_render_kwargs
 from halo.data.pipeline.vlm_rows import build_vlm_history
@@ -42,6 +54,7 @@ from halo.model_loading.tokenizer_setup import (
     reject_unrendered_reasoning_effort,
     resolve_tokenizer,
 )
+from halo.runtime.ranks import get_global_world_size
 
 logger = logging.getLogger(__name__)
 
@@ -73,20 +86,24 @@ def _completion_only_labels(
 ) -> list[int]:
     """By the span rule every runtime collator labels through, so a baked row masks exactly like an untouched one;
     ``span_policy`` is that collator's, ``extra_ignore_token_ids`` (image tokens) are masked on top."""
-    ids = torch.tensor(input_ids, dtype=torch.long).unsqueeze(0)
-    batch = {"input_ids": ids, "labels": ids.clone()}
-    batch = mask_batch_to_completion_spans(
-        batch,
+    if not input_ids:
+        return []
+    spans = resolve_spans_or_warn(
+        input_ids,
         response_token_ids,
         eos_token_ids,
         train_on_last_assistant_only=False,
+        span_policy=span_policy,
         response_prompt_template=assistant_template,
         tokenizer=tokenizer,
-        span_policy=span_policy,
-        extra_ignore_token_ids=extra_ignore_token_ids,
+        row_label="example 0",
         span_bounds=span_bounds,
     )
-    return batch["labels"][0].tolist()
+    labels = build_span_labels(input_ids, input_ids, spans)
+    if extra_ignore_token_ids:
+        ignored = frozenset(extra_ignore_token_ids)
+        labels = [LABEL_IGNORE_INDEX if token in ignored else token for token in labels]
+    return labels
 
 
 def resolve_label_eos_token_ids(config: PreprocessingConfig, tokenizer: PreTrainedTokenizer) -> frozenset[int]:
@@ -214,6 +231,77 @@ def _bake_labels(
     )
 
 
+def _try_native_text_tokenization(
+    dataset: Dataset,
+    tokenizer: PreTrainedTokenizer,
+    config: PreprocessingConfig,
+    split_name: str,
+) -> Dataset | None:
+    """Tokenize and filter contiguous raw text in the single-process offline bake."""
+    if (
+        config.mode != "text"
+        or get_global_world_size() != 1
+        or dataset._indices is not None
+        or dataset.format["type"] is not None
+        or not len(dataset)
+        or config.text_field not in dataset.column_names
+    ):
+        return None
+
+    cache_path = None
+    if not is_scratch_dataset_maps():
+        cache_file_name = map_cache_file_name(
+            "native_text",
+            _row_processor(config, tokenizer, None),
+            dataset,
+            f"tokenizing {split_name}",
+            {},
+            cache_key_extras={
+                "native_code": function_cache_id(tokenize_text_dataset_native),
+                "c_source": BPE_SOURCE_ID,
+            },
+        )
+        cache_path = os.path.join(ensure_cache_dir(), cache_file_name)
+
+    if cache_path is not None and os.path.exists(cache_path):
+        tokenized, original_len = Dataset.from_file(cache_path), len(dataset)
+    else:
+        result = run_load_rank_first(
+            functools.partial(
+                tokenize_text_dataset_native,
+                dataset,
+                tokenizer,
+                text_field=config.text_field,
+                max_length=config.max_length,
+                append_eos=config.append_eos,
+                truncate=not config.pack_sequences,
+                num_proc=resolve_map_num_proc(config.num_proc),
+            ),
+            f"map operation (tokenizing {split_name})",
+        )
+        if result is None:
+            return None
+        tokenized, original_len = result
+    filtered_len = len(tokenized)
+    if original_len > 0 and filtered_len == 0:
+        raise ValueError(
+            f"Every example in the '{split_name}' split was dropped during tokenization "
+            f"({original_len} → 0). The usual cause is a wrong field name (check conversation_field / text_field) "
+            f"or an assistant_message_template that does not match the rendered assistant turn, "
+            f"not max_length={config.max_length}. Inspect one raw example against the config."
+        )
+    if cache_path is not None:
+        if not tokenized.cache_files:
+            tokenized = write_arrow_cache_file(tokenized.data.table, cache_path)
+        stamp_cache_key(tokenized, cache_file_name)
+    report_rejected_rows(
+        original_len,
+        filtered_len,
+        f"tokenization of '{split_name}' (rows over max_length={config.max_length})",
+    )
+    return tokenized
+
+
 def tokenize_dataset(
     dataset: Dataset,
     tokenizer: PreTrainedTokenizer,
@@ -231,25 +319,27 @@ def tokenize_dataset(
         eos_token_ids = resolve_label_eos_token_ids(config, tokenizer)
 
     logger.info(f"Tokenizing {split_name} split ({len(dataset)} examples)...")
-    tokenized = coordinated_map(
-        dataset,
-        _row_processor(config, tokenizer, eos_token_ids),
-        desc=f"tokenizing {split_name}",
-        num_proc=resolve_map_num_proc(config.num_proc),
-        # Every source column goes, as at runtime: a source `labels` column would otherwise be baked as targets.
-        remove_columns=list(dataset.column_names),
-    )
-    tokenized = _drop_rejected_rows(
-        tokenized,
-        config,
-        split_name,
-        stage="tokenization",
-        cause=(
-            "a wrong field name (check conversation_field / text_field) or an "
-            "assistant_message_template that does not match the rendered assistant turn"
-        ),
-        context=f"tokenization of '{split_name}' (rows over max_length={config.max_length})",
-    )
+    tokenized = _try_native_text_tokenization(dataset, tokenizer, config, split_name)
+    if tokenized is None:
+        tokenized = coordinated_map(
+            dataset,
+            _row_processor(config, tokenizer, eos_token_ids),
+            desc=f"tokenizing {split_name}",
+            num_proc=resolve_map_num_proc(config.num_proc),
+            # Every source column goes, as at runtime: a source `labels` column would otherwise be baked as targets.
+            remove_columns=list(dataset.column_names),
+        )
+        tokenized = _drop_rejected_rows(
+            tokenized,
+            config,
+            split_name,
+            stage="tokenization",
+            cause=(
+                "a wrong field name (check conversation_field / text_field) or an "
+                "assistant_message_template that does not match the rendered assistant turn"
+            ),
+            context=f"tokenization of '{split_name}' (rows over max_length={config.max_length})",
+        )
     tokenized = _bake_labels(tokenized, tokenizer, config, split_name, eos_token_ids)
     _reject_fully_masked_labels(tokenized, split_name)
     return tokenized

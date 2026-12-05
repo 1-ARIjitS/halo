@@ -80,13 +80,21 @@ def test_an_unreadable_model_config_fails_a_full_sequence_chat_bake_too(monkeypa
         preprocess_dataset(_corpus(), tokenizer_or_processor, config)
 
 
-def test_a_raw_text_bake_reads_no_model_config(monkeypatch):
+def test_a_raw_text_bake_reads_no_model_config(monkeypatch, tmp_path):
     """It renders no chat turn, so nothing in it waits on the terminators."""
     tokenizer = load_cached_tokenizer(QWEN3_0_6B)
     config = PreprocessingConfig(model_name_or_path=QWEN3_0_6B, max_length=128, mode="text", num_proc=1)
-    _make_the_model_config_unreadable(monkeypatch)
-    with pytest.raises(_Tokenized):
-        preprocess_dataset(Dataset.from_dict({"text": ["Two plus two is four."]}), tokenizer, config)
+
+    def _unreadable(*args, **kwargs):
+        pytest.fail("Raw-text tokenization must not read model or generation config")
+
+    monkeypatch.setattr(tokenization.AutoConfig, "from_pretrained", _unreadable)
+    monkeypatch.setattr(tokenization, "find_generation_config", _unreadable)
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "cache"))
+    text = "Two plus two is four."
+    baked = preprocess_dataset(Dataset.from_dict({"text": [text]}), tokenizer, config)
+    expected = [*tokenizer(text, add_special_tokens=False)["input_ids"], tokenizer.eos_token_id]
+    assert baked["train"][0] == {"input_ids": expected, "attention_mask": [1] * len(expected)}
 
 
 def test_the_model_config_is_read_once_for_every_split(monkeypatch):

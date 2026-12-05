@@ -2,6 +2,7 @@
 into the model's own turn, its run through a turn written in segments, the named span policies, the labels built over
 them, and the refusal of a setup that would train nothing."""
 
+import bisect
 import warnings
 from collections.abc import Callable, Sequence
 from typing import Any, NamedTuple
@@ -78,26 +79,40 @@ def filter_eos_after_responses(response_starts: list[int], eos_positions: list[i
     """First EOS within each response's own turn, after its start and before its exclusive bound in ``uppers``; ``-1``
     (a no-op span) for a turn missing its own, which must not borrow a later turn's and unmask the turns between."""
     sorted_eos = sorted(eos_positions)
+    n_eos = len(sorted_eos)
     filtered = []
     for start, upper in zip(response_starts, uppers, strict=True):
-        following = next((eos for eos in sorted_eos if eos > start), upper)
-        filtered.append(following if following < upper else -1)
+        pos = bisect.bisect_right(sorted_eos, start)
+        filtered.append(sorted_eos[pos] if pos < n_eos and sorted_eos[pos] < upper else -1)
     return filtered
 
 
 def _find_response_starts(sequence: list[int], response_token_ids: list[int]) -> list[int]:
-    """Where ``response_token_ids`` occurs contiguously, slicing only at first-token hits."""
+    """Where ``response_token_ids`` occurs contiguously, jumping via C-speed ``list.index`` on the first token."""
     first = response_token_ids[0]
     template_len = len(response_token_ids)
-    return [
-        idx
-        for idx, token in enumerate(sequence)
-        if token == first and sequence[idx : idx + template_len] == response_token_ids
-    ]
+    starts: list[int] = []
+    idx = 0
+    limit = len(sequence) - template_len + 1
+    while idx < limit:
+        try:
+            idx = sequence.index(first, idx, limit)
+        except ValueError:
+            break
+        if template_len == 1 or sequence[idx : idx + template_len] == response_token_ids:
+            starts.append(idx)
+        idx += 1
+    return starts
 
 
 def _first_terminator(sequence: list[int], start: int, stop: int, eos_token_ids: frozenset[int], missing: int) -> int:
     """The first terminator position in ``[start, stop)``, else ``missing``."""
+    if len(eos_token_ids) == 1:
+        only = next(iter(eos_token_ids))
+        try:
+            return sequence.index(only, start, stop)
+        except ValueError:
+            return missing
     return next((k for k in range(start, stop) if sequence[k] in eos_token_ids), missing)
 
 
@@ -108,10 +123,16 @@ def _next_turn(
     if turn_opener is None:
         return stop
     m = len(response_token_ids)
-    return next(
-        (k for k in range(start, stop) if sequence[k] == turn_opener and sequence[k : k + m] != response_token_ids),
-        stop,
-    )
+    idx = start
+    while idx < stop:
+        try:
+            idx = sequence.index(turn_opener, idx, stop)
+        except ValueError:
+            return stop
+        if sequence[idx : idx + m] != response_token_ids:
+            return idx
+        idx += 1
+    return stop
 
 
 def _resume_position(
