@@ -37,7 +37,7 @@ same packed-data digest.
 
 ## What it builds on
 
-Nothing.
+The native packer follows [Hugging Face TRL 1.14.2’s best-fit decreasing implementation](https://github.com/huggingface/trl/blob/v1.14.2/trl/data_utils.py), including its bin selection and tie order.
 
 ## Limits
 

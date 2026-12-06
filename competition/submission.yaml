@@ -159,7 +159,8 @@ final_review: true
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
 trajectories: []
-builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
+builds_on:
+  - "Hugging Face TRL 1.14.2 best-fit decreasing packing: https://github.com/huggingface/trl/blob/v1.14.2/trl/data_utils.py"
 writeup: "https://huggingface.co/spaces/1-ARIjitS/halo-preprocessing"
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
